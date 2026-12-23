@@ -1,0 +1,118 @@
+// Local-first store. Every change lands on the phone first, then queues for Supabase,
+// so a dead spot in the gym never loses a set.
+import { EXERCISES, ROUTINES } from './plan.js';
+
+export const TABLES = ['exercises', 'routines', 'workouts', 'workout_sets', 'body_entries', 'settings'];
+const PAGE = 1000;
+
+const empty = () => Object.fromEntries(TABLES.map((t) => [t, []]));
+export const uid = () => crypto.randomUUID();
+
+export function createStore({ client = null, userId, onStatus = () => {} }) {
+  const key = `gym:${userId}`;
+  const persist = !!client;
+  let data = empty();
+  let queue = [];
+  let flushing = null;
+  let failed = null;
+  let journal = null; // changes made while a pull is in progress
+
+  const read = (k, fallback) => { try { return JSON.parse(localStorage.getItem(k)) ?? fallback; } catch { return fallback; } };
+  if (persist) {
+    data = { ...empty(), ...read(`${key}:data`, {}) };
+    queue = read(`${key}:queue`, []);
+  }
+  const save = () => {
+    if (!persist) return;
+    try {
+      localStorage.setItem(`${key}:queue`, JSON.stringify(queue));
+      localStorage.setItem(`${key}:data`, JSON.stringify(data));
+    } catch { failed = 'Phone storage is full'; }
+  };
+  const status = () => onStatus({ pending: queue.length, failed, online: navigator.onLine });
+
+  function applyLocal(target, op) {
+    const rows = target[op.table];
+    const i = rows.findIndex((r) => r.id === op.id);
+    if (op.type === 'put') { if (i >= 0) rows[i] = op.row; else rows.push(op.row); }
+    else {
+      if (i >= 0) rows.splice(i, 1);
+      if (op.table === 'workouts') target.workout_sets = target.workout_sets.filter((s) => s.workout_id !== op.id);
+    }
+  }
+
+  function enqueue(op) {
+    applyLocal(data, op);
+    if (journal) journal.push(op);
+    if (persist) {
+      // Collapse repeat edits of one row that are still waiting (but never the one in flight).
+      const last = queue.length > 1 ? queue[queue.length - 1] : null;
+      if (last && last.type === 'put' && op.type === 'put' && last.table === op.table && last.id === op.id) queue[queue.length - 1] = op;
+      else queue.push(op);
+      save();
+      status();
+      flush();
+    }
+  }
+
+  function flush() {
+    if (!client || flushing) return flushing || Promise.resolve();
+    flushing = (async () => {
+      failed = null;
+      while (queue.length) {
+        const op = queue[0];
+        let error;
+        try {
+          const q = client.from(op.table);
+          ({ error } = op.type === 'put' ? await q.upsert({ ...op.row, user_id: userId }) : await q.delete().eq('id', op.id));
+        } catch (e) { error = e; }
+        if (error) { failed = navigator.onLine ? (error.message || 'Could not reach the server') : 'Offline'; break; }
+        queue.shift();
+        save();
+        status();
+      }
+    })().finally(() => { flushing = null; status(); });
+    return flushing;
+  }
+
+  async function pull() {
+    if (!client) return;
+    await flush();
+    const fresh = empty();
+    journal = [...queue];
+    try { await fetchAll(fresh); for (const op of journal) applyLocal(fresh, op); } finally { journal = null; }
+    data = fresh;
+    save();
+  }
+
+  async function fetchAll(fresh) {
+    for (const t of TABLES) {
+      for (let from = 0; ; from += PAGE) {
+        const { data: rows, error } = await client.from(t).select('*').order('id').range(from, from + PAGE - 1);
+        if (error) throw error;
+        fresh[t].push(...rows.map(({ user_id, ...r }) => r));
+        if (rows.length < PAGE) break;
+      }
+    }
+  }
+
+  function seed() {
+    const ids = {};
+    for (const [name, muscle, equipment, increment, bar_weight, cue] of EXERCISES) {
+      ids[name] = uid();
+      put('exercises', { id: ids[name], name, muscle, equipment, increment, bar_weight, cue, archived: false });
+    }
+    ROUTINES.forEach(([name, color, items], position) => put('routines', {
+      id: uid(), name, color, position,
+      items: items.map(([ex, reps, rest]) => ({ exercise_id: ids[ex], reps, rest })),
+    }));
+  }
+
+  const put = (table, row) => { enqueue({ type: 'put', table, id: row.id, row: structuredClone(row) }); return row; };
+  const del = (table, id) => enqueue({ type: 'del', table, id });
+  const clearLocal = () => { localStorage.removeItem(`${key}:data`); localStorage.removeItem(`${key}:queue`); };
+
+  if (persist) window.addEventListener('online', () => flush());
+
+  return { get data() { return data; }, get pending() { return queue.length; }, put, del, pull, flush, seed, clearLocal, status };
+}

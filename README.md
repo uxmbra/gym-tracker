@@ -1,0 +1,9 @@
+# Gym Tracker
+
+A phone-first workout and body tracker: sets and reps, rest timer, records, next-weight tips, plate loading, charts and Evolt 360 scans.
+
+- Static site, no build step. Try it with made-up data by adding `?demo` to the address.
+- Data lives in Supabase. Sign-in is Discord only, and row level security limits it to approved Discord IDs.
+- Changes save on the phone first and sync when there is signal.
+
+Run locally: `python3 -m http.server`. Test: `node --test tests/*.mjs`.
