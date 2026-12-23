@@ -1,5 +1,7 @@
 // Machine name, drawing and set-up note for the built-in exercises.
 // Drawings: Everkinetic (github.com/everkinetic/data), CC BY-SA 4.0. See art/CREDITS.md.
+import { LIBRARY } from './library.js';
+
 export const MACHINES = {
   'Barbell bench press': ['Flat bench press rack', 'bench-press'],
   'Incline dumbbell press': ['Adjustable incline bench', 'incline-dumbbell-press'],
@@ -21,10 +23,11 @@ export const MACHINES = {
   'Preacher curl': ['Preacher curl machine', 'preacher-curl'],
   'Dumbbell bench press': ['Flat bench and dumbbells', 'dumbbell-bench'],
   'Machine chest press': ['Chest press machine', 'chest-press'],
+  ...Object.fromEntries(LIBRARY.map((x) => [x.name, [x.machine, x.art]])),
 };
 // `art` keeps the link to the drawing after an exercise is renamed.
 const entry = (e) => MACHINES[Object.hasOwn(MACHINES, e.art || '') ? e.art : Object.hasOwn(MACHINES, e.name) ? e.name : ''];
 export const artKey = (e) => (e.art || (Object.hasOwn(MACHINES, e.name) ? e.name : null));
 export const machineName = (e) => e.machine || entry(e)?.[0] || '';
-export const drawing = (e) => (entry(e) ? `art/${entry(e)[1]}.webp` : null);
+export const drawing = (e) => (entry(e)?.[1] ? `art/${entry(e)[1]}.webp` : null);
 export const setupNote = (e) => entry(e)?.[2] || '';

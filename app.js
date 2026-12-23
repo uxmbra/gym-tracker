@@ -2,6 +2,7 @@ import * as L from './logic.js';
 import { lineChart, wireCharts, barRows, barbell } from './charts.js';
 import { METRICS, MUSCLES } from './plan.js';
 import { createStore, uid } from './store.js';
+import { LIBRARY, libraryByName } from './library.js';
 import { machineName, drawing, setupNote, artKey } from './machines.js';
 import { createPhotos, shrink } from './photos.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
@@ -211,7 +212,7 @@ function exerciseCard(w, item, idx, { rows, tip }, open) {
   if (!open) return `<article class="ex">${head}</article>`;
   const cur = rows.find((r) => !r.done) || rows[rows.length - 1];
   const arrow = { up: '▲', down: '▼', hold: '=', new: '+' }[tip.move];
-  const warm = (idx === 0 || e.equipment === 'barbell') && !done ? L.warmups(parseNum(rows[0]?.weight), e.bar_weight, e.increment) : [];
+  const warm = !['bodyweight', 'assisted'].includes(e.equipment) && (idx === 0 || e.equipment === 'barbell') && !done ? L.warmups(parseNum(rows[0]?.weight), e.bar_weight, e.increment) : [];
   return `<article class="ex open">${head}
     ${machineRow(e)}
     ${e.cue ? `<p class="cue">${esc(e.cue)}</p>` : ''}
@@ -220,7 +221,7 @@ function exerciseCard(w, item, idx, { rows, tip }, open) {
     ${warm.length ? `<p class="muted">Warm-up: ${warm.map((s) => `${kg(s.weight)} × ${s.reps}`).join(', ')}</p>` : ''}
     ${e.equipment === 'barbell' ? `<div class="load-slot">${barbell(parseNum(cur.weight) ?? e.bar_weight, e.bar_weight)}</div>` : ''}
     <div class="sets">
-      <div class="set-row labels"><span>Set</span><span>Weight, kg</span><span>Reps</span><span></span></div>
+      <div class="set-row labels"><span>Set</span><span>${{ assisted: 'Help, kg', bodyweight: 'Added, kg' }[e.equipment] || 'Weight, kg'}</span><span>Reps</span><span></span></div>
       ${rows.map((r) => `<div class="set-row ${r.done ? 'done' : ''}" data-ex="${idx}" data-set="${r.i}"><span class="num">${r.i + 1}</span>
         ${stepper('w', r.weight, 'decimal', `Set ${r.i + 1} weight`)}${stepper('r', r.reps, 'numeric', `Set ${r.i + 1} reps`)}
         <button class="tick" data-act="tick" aria-pressed="${!!r.done}" aria-label="Set ${r.i + 1} done">✓</button></div>`).join('')}
@@ -304,11 +305,13 @@ function finish(w) {
   ui.workoutId = null; ui.tab = 'today';
   render();
   const prs = recordsIn(done), mins = Math.round((new Date(done.finished_at) - new Date(done.started_at)) / 60e3);
-  openSheet(`<h2>Session done</h2><div class="tiles">${tile('Time', mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60}` : mins, 'min')}${tile('Sets', L.workSets(sets).length)}${tile('Volume', kg(L.volume(sets)), 'kg')}</div>
+  openSheet(`<h2>Session done</h2><div class="tiles">${tile('Time', mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60}` : mins, 'min')}${tile('Sets', L.workSets(sets).length)}${tile('Volume', kg(Math.round(lifted(sets))), 'kg')}</div>
     ${prs.length ? `<h3>Records</h3><ul class="plain">${prs.map((r) => `<li><b>${esc(r.exercise)}</b> ${esc(r.label[0].toLowerCase() + r.label.slice(1))}: ${esc(r.value)}</li>`).join('')}</ul>` : ''}
     <button class="primary wide" data-act="close-sheet">Close</button>`);
 }
 const clearDrafts = (id) => { for (const k of Object.keys(drafts)) if (k.startsWith(id)) delete drafts[k]; saveDrafts(); };
+// Machine help is not weight lifted.
+const lifted = (sets) => L.volume(sets.filter((s) => ex(s.exercise_id).equipment !== 'assisted'));
 const tile = (label, value, unit = '', sub = '') => `<div class="tile"><small>${label}</small><strong>${value}<em>${unit}</em></strong>${sub}</div>`;
 
 /* ---------- rest timer ---------- */
@@ -361,16 +364,21 @@ function viewLifts() {
   if (!logged.length) return '<p class="empty">Finish a session and your lifts show up here.</p>';
   if (!logged.some((e) => e.id === ui.liftId)) ui.liftId = logged[0].id;
   const e = ex(ui.liftId), ss = L.exerciseSessions(e.id, db().workouts, db().workout_sets);
-  const views = { e1rm: ['Estimated 1RM', 'best1rm'], top: ['Heaviest set', 'top'], volume: ['Volume', 'volume'] };
-  const [label, field] = views[ui.liftView];
+  const normal = !['assisted', 'bodyweight'].includes(e.equipment);
+  const views = e.equipment === 'assisted' ? { low: ['Least help', 'low', 'kg'], reps: ['Most reps', 'bestReps', 'reps'] }
+    : e.equipment === 'bodyweight' ? { reps: ['Most reps', 'bestReps', 'reps'], top: ['Added weight', 'top', 'kg'] }
+      : { e1rm: ['Estimated 1RM', 'best1rm', 'kg'], top: ['Heaviest set', 'top', 'kg'], volume: ['Volume', 'volume', 'kg'] };
+  const view = views[ui.liftView] ? ui.liftView : Object.keys(views)[0];
+  const [label, field, unit] = views[view];
+  const mostReps = Math.max(...ss.map((s) => s.bestReps));
   const best = Math.max(...ss.map((s) => s.best1rm)), top = Math.max(...ss.map((s) => s.top));
   const week = L.weeklySets(db().exercises, db().workout_sets);
   return `<section><label class="field"><span>Exercise</span><select data-field="lift">${logged.sort((a, b) => a.name.localeCompare(b.name)).map((x) => `<option value="${x.id}" ${x.id === e.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-    <div class="tiles">${tile('Heaviest set', kg(top), 'kg')}${tile('Est. 1RM', Math.round(best), 'kg')}${tile('Sessions', ss.length)}</div>
-    <div class="seg small">${Object.entries(views).map(([k, [t]]) => `<button data-act="lift-view" data-v="${k}" aria-pressed="${ui.liftView === k}">${t}</button>`).join('')}</div>
-    <h3>${label}, kg per session</h3>${lineChart(ss.map((s) => ({ t: +new Date(s.workout.started_at), v: s[field] })), { unit: 'kg', label })}
-    <details><summary>Every session</summary><table><tr><th>Date</th><th>Sets</th><th>1RM</th></tr>${[...ss].reverse().map((s) => `<tr><td>${day(s.workout.started_at, { day: 'numeric', month: 'short' })}</td><td>${s.sets.map((x) => `${kg(x.weight)}×${x.reps}`).join(', ')}</td><td>${Math.round(s.best1rm)}</td></tr>`).join('')}</table></details>
-    <p class="muted">Estimated 1RM is a calculation from your sets, not a weight to go and try.</p></section>
+    <div class="tiles">${normal ? tile('Heaviest set', kg(top), 'kg') + tile('Est. 1RM', Math.round(best), 'kg') : (e.equipment === 'assisted' ? tile('Least help', kg(Math.min(...ss.map((s) => s.low))), 'kg') : tile('Most added', kg(top), 'kg')) + tile('Most reps', mostReps)}${tile('Sessions', ss.length)}</div>
+    <div class="seg small">${Object.entries(views).map(([k, [t]]) => `<button data-act="lift-view" data-v="${k}" aria-pressed="${view === k}">${t}</button>`).join('')}</div>
+    <h3>${label}, ${unit} per session</h3>${lineChart(ss.map((s) => ({ t: +new Date(s.workout.started_at), v: s[field] })), { unit, label })}
+    <details><summary>Every session</summary><table><tr><th>Date</th><th>Sets</th>${normal ? '<th>1RM</th>' : ''}</tr>${[...ss].reverse().map((s) => `<tr><td>${day(s.workout.started_at, { day: 'numeric', month: 'short' })}</td><td>${s.sets.map((x) => `${kg(x.weight)}×${x.reps}`).join(', ')}</td>${normal ? `<td>${Math.round(s.best1rm)}</td>` : ''}</tr>`).join('')}</table></details>
+    ${normal ? '<p class="muted">Estimated 1RM is a calculation from your sets, not a weight to go and try.</p>' : ''}</section>
     <section><h2>Working sets this week</h2>${barRows(MUSCLES.map((m) => ({ label: m, value: week.get(m) || 0 })).filter((r) => r.value), '') || ''}<p class="muted">Around 10 to 20 hard sets a week per muscle suits most people. Direct sets only; presses also work your triceps and rows your biceps.</p></section>`;
 }
 function viewHistory() {
@@ -381,7 +389,7 @@ function viewHistory() {
   const cells = Array.from({ length: 84 }, (_, i) => { const d = L.addDays(start, i), w = map.get(d); return `<i class="${w ? colorOf(w) : ''}" title="${day(`${d}T12:00`)}${w ? `: ${esc(w.title)}` : ''}"></i>`; }).join('');
   return `<section><h2>Last 12 weeks</h2><div class="heat">${cells}</div><p class="legend">${routines().map((r) => `<span><i class="chip ${safeColor(r.color)}"></i>${esc(r.name)}</span>`).join('')}</p></section>
     <section><div class="row"><h2>Sessions</h2><button class="ghost" data-act="past">Add a past one</button></div>
-    ${done.length ? `<div class="list">${done.slice(0, ui.more || 20).map((w) => { const s = setsOf(w.id); return `<button data-act="resume" data-id="${w.id}"><i class="chip ${colorOf(w)}"></i><span>${esc(w.title)}<small>${day(w.started_at)}</small></span><small class="num">${L.workSets(s).length} sets<br>${kg(Math.round(L.volume(s)))} kg</small></button>`; }).join('')}</div>${done.length > (ui.more || 20) ? '<button class="ghost wide" data-act="more">Show more</button>' : ''}` : '<p class="empty">No sessions yet. You can add recent ones from memory.</p>'}</section>`;
+    ${done.length ? `<div class="list">${done.slice(0, ui.more || 20).map((w) => { const s = setsOf(w.id); return `<button data-act="resume" data-id="${w.id}"><i class="chip ${colorOf(w)}"></i><span>${esc(w.title)}<small>${day(w.started_at)}</small></span><small class="num">${L.workSets(s).length} sets<br>${kg(Math.round(lifted(s)))} kg</small></button>`; }).join('')}</div>${done.length > (ui.more || 20) ? '<button class="ghost wide" data-act="more">Show more</button>' : ''}` : '<p class="empty">No sessions yet. You can add recent ones from memory.</p>'}</section>`;
 }
 
 /* ---------- body ---------- */
@@ -439,15 +447,54 @@ function viewPlan() {
     <button class="ghost wide" data-act="plan-add">Add exercise</button>`;
   const p = prefs();
   return `<h1>Plan</h1><section><h2>Your rotation</h2><div class="list">${routines().map((x) => `<button data-act="edit-routine" data-id="${x.id}"><i class="chip ${safeColor(x.color)}"></i><span>${esc(x.name)}<small>${x.items.length} exercises, ${x.items.reduce((t, i) => t + i.reps.length, 0)} sets</small></span><small>Edit</small></button>`).join('')}</div><p class="muted">Whichever one you did longest ago comes up next, with a rest day suggested after six in a row.</p></section>
+    <section><h2>Exercise library</h2><p class="muted">${catalogue().length} exercises with their machines. Look one up or add it to a session.</p><button class="ghost wide" data-act="library">Browse exercises</button></section>
     <section><h2>Settings</h2><label class="switch"><input type="checkbox" data-field="sound" ${p.sound ? 'checked' : ''}><span>Beep when rest is over</span></label><label class="switch"><input type="checkbox" data-field="vibrate" ${p.vibrate ? 'checked' : ''}><span>Vibrate (Android only)</span></label></section>
     <section><h2>Your data</h2><div class="two"><button class="ghost" data-act="export-csv">Sets as CSV</button><button class="ghost" data-act="export-json">Full backup</button></div>${DEMO ? '' : '<button class="danger wide" data-act="signout">Sign out</button>'}<p class="muted credit">Exercise drawings by <a href="https://github.com/everkinetic/data" target="_blank" rel="noopener">Everkinetic</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>, edited.</p></section>`;
 }
-function pickExercise(title, act, i = '') {
-  const groups = MUSCLES.map((m) => [m, db().exercises.filter((e) => e.muscle === m && !e.archived).sort((a, b) => a.name.localeCompare(b.name))]).filter(([, es]) => es.length);
-  openSheet(`<h2>${title}</h2><button class="ghost wide" data-act="new-ex" data-then="${act}" data-i="${i}">Create a new exercise</button>${groups.map(([m, es]) => `<h3>${m}</h3><div class="list">${es.map((e) => `<button data-act="picked" data-then="${act}" data-i="${i}" data-id="${e.id}">${photos.get(e.id) ? `<img class="mini photo" src="${photos.get(e.id)}" alt="">` : drawing(e) ? `<img class="mini art" src="${drawing(e)}" alt="" loading="lazy">` : ''}<span>${esc(e.name)}<small>${esc(machineName(e))}</small></span></button>`).join('')}</div>`).join('')}<button class="ghost wide" data-act="close-sheet">Cancel</button>`);
+// Library items get the id "lib:<name>" until they are added, then become a normal exercise.
+const libItem = (x) => ({ ...x, id: `lib:${x.name}`, art: x.name, machine: '' });
+const lookup = (id) => (id.startsWith('lib:') ? libItem(libraryByName.get(id.slice(4))) : ex(id));
+function catalogue() {
+  const mine = db().exercises.filter((e) => !e.archived);
+  const taken = new Set(db().exercises.flatMap((e) => [e.name.toLowerCase(), (e.art || '').toLowerCase()]));
+  return [...mine, ...LIBRARY.filter((x) => !taken.has(x.name.toLowerCase())).map(libItem)];
+}
+function own(id) {
+  if (!id.startsWith('lib:')) return id;
+  const { name, muscle, equipment, increment, bar_weight, cue } = libraryByName.get(id.slice(4));
+  const there = db().exercises.find((e) => e.name.toLowerCase() === name.toLowerCase());
+  if (there) { if (there.archived) store.put('exercises', { ...there, archived: false }); return there.id; }
+  return store.put('exercises', { id: uid(), name, muscle, equipment, increment, bar_weight, cue, archived: false, machine: '', art: name }).id;
+}
+const freshItem = (id) => { const e = ex(id), x = libraryByName.get(e.art || e.name); return { exercise_id: id, reps: [...(x?.reps || [12, 10, 8])], rest: x?.rest || 90 }; };
+
+let picker = { q: '', muscle: '' };
+function pickExercise(title, act, i = '', muscle = '') {
+  picker = { q: '', muscle, act, i };
+  const present = new Set(catalogue().map((e) => e.muscle));
+  openSheet(`<h2 tabindex="-1" autofocus>${title}</h2>
+    <label class="field"><span>Search</span><input type="search" data-field="pick-q" autocomplete="off" placeholder="Exercise or machine"></label>
+    <div class="chips">${['', ...MUSCLES.filter((m) => present.has(m))].map((m) => `<button data-act="pick-muscle" data-v="${m}" aria-pressed="${m === muscle}">${m || 'All'}</button>`).join('')}</div>
+    <div id="picks"></div>
+    ${act === 'browse' ? '' : `<button class="ghost wide" data-act="new-ex" data-then="${act}" data-i="${i}">Create a new exercise</button>`}<button class="ghost wide" data-act="close-sheet">Close</button>`);
+  paintPicks();
+}
+function paintPicks() {
+  const words = picker.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = catalogue().filter((e) => (!picker.muscle || e.muscle === picker.muscle) && words.every((w) => `${e.name} ${machineName(e)} ${e.muscle} ${e.equipment}`.toLowerCase().includes(w)));
+  const groups = MUSCLES.map((m) => [m, hits.filter((e) => e.muscle === m).sort((a, b) => a.name.localeCompare(b.name))]).filter(([, es]) => es.length);
+  $('#picks').innerHTML = groups.map(([m, es]) => `<h3>${m}</h3><div class="list">${es.map((e) => `<button data-act="${picker.act === 'browse' ? 'info' : 'picked'}" data-then="${picker.act}" data-i="${picker.i}" data-id="${esc(e.id)}">${photos.get(e.id) ? `<img class="mini photo" src="${photos.get(e.id)}" alt="">` : drawing(e) ? `<img class="mini art" src="${drawing(e)}" alt="" loading="lazy">` : '<i class="mini"></i>'}<span>${esc(e.name)}<small>${esc(machineName(e))}</small></span></button>`).join('')}</div>`).join('') || '<p class="empty">Nothing matches. Try fewer words.</p>';
+}
+function infoSheet(id) {
+  const e = lookup(id), photo = photos.get(id), art = drawing(e), note = setupNote(e);
+  openSheet(`<h2 tabindex="-1" autofocus>${esc(e.name)}</h2>
+    ${photo ? `<img class="big photo" src="${photo}" alt="Your photo of the machine">` : art ? `<figure><img class="big art" src="${art}" alt="Drawing of ${esc(e.name)}"></figure>` : ''}
+    <p><b>${esc(machineName(e))}</b></p><p class="muted">Works your ${esc(e.muscle.toLowerCase())}.</p>${e.cue ? `<p>${esc(e.cue)}</p>` : ''}${note ? `<p class="muted">${note}</p>` : ''}
+    <h3>Add to a session</h3><div class="list">${routines().map((r) => { const has = r.items.some((x) => x.exercise_id === id); return `<button data-act="add-to" data-id="${esc(id)}" data-r="${r.id}" ${has ? 'disabled' : ''}><i class="chip ${safeColor(r.color)}"></i><span>${esc(r.name)}</span><small>${has ? 'Already in' : 'Add'}</small></button>`; }).join('')}</div>
+    <button class="ghost wide" data-act="library">Back to library</button><button class="ghost wide" data-act="close-sheet">Close</button>`);
 }
 function exerciseSheet(e, then = '', i = '') {
-  const kinds = ['barbell', 'dumbbell', 'cable', 'machine', 'bodyweight'];
+  const kinds = ['barbell', 'dumbbell', 'cable', 'machine', 'bodyweight', 'assisted'];
   openSheet(`<form data-form="exercise" data-id="${e?.id || ''}" data-then="${then}" data-i="${i}"><h2>${e ? 'Edit exercise' : 'New exercise'}</h2>
     <label class="field"><span>Name</span><input name="name" required maxlength="80" value="${esc(e?.name)}"></label>
     <div class="grid2"><label class="field"><span>Muscle</span><select name="muscle">${MUSCLES.map((m) => `<option ${e?.muscle === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
@@ -458,13 +505,14 @@ function exerciseSheet(e, then = '', i = '') {
     <button class="primary wide">Save</button><button type="button" class="ghost wide" data-act="close-sheet">Cancel</button></form>`);
 }
 function useExercise(then, id, i) {
-  const item = { exercise_id: id, reps: [12, 10, 8], rest: 90 };
+  id = own(id);
+  const item = freshItem(id);
   if (then === 'plan') { const r = byId('routines', ui.routineId); if (r.items.some((x) => x.exercise_id === id)) return toast('Already in this session.'); store.put('routines', { ...r, items: [...r.items, item] }); }
   else {
     const w = byId('workouts', ui.workoutId);
     if (w.items.some((x) => x.exercise_id === id)) return toast('Already in this session.');
     const items = structuredClone(w.items);
-    if (then === 'swap') items[+i] = { ...items[+i], exercise_id: id }; else items.push(item);
+    if (then === 'swap') items[+i] = libraryByName.get(ex(id).art)?.special ? item : { ...items[+i], exercise_id: id }; else items.push(item);
     ui.open = then === 'swap' ? +i : items.length - 1;
     store.put('workouts', { ...w, items });
   }
@@ -524,7 +572,7 @@ const actions = {
   'swap-ex': (el) => {
     const w = byId('workouts', ui.workoutId);
     if (setsOf(w.id).some((s) => s.exercise_id === w.items[+el.dataset.i].exercise_id)) return toast('Sets already logged here. Add the other exercise instead.');
-    pickExercise('Swap for', 'swap', el.dataset.i);
+    pickExercise('Swap for', 'swap', el.dataset.i, ex(w.items[+el.dataset.i].exercise_id).muscle);
   },
   'drop-ex': (el) => {
     const w = byId('workouts', ui.workoutId), i = +el.dataset.i, id = w.items[i].exercise_id;
@@ -543,6 +591,14 @@ const actions = {
   'edit-body': (el) => { const b = byId('body_entries', el.dataset.id); bodySheet(b.source, b); },
   'delete-body': (el) => { if (!confirm('Delete this entry? This cannot be undone.')) return; store.del('body_entries', el.dataset.id); sheet.close(); render(); },
   'close-sheet': () => { sheet.close(); render(); },
+  library: () => pickExercise('Exercise library', 'browse'),
+  'pick-muscle': (el) => { picker.muscle = el.dataset.v; for (const b of el.parentNode.children) b.setAttribute('aria-pressed', b === el); paintPicks(); },
+  info: (el) => infoSheet(el.dataset.id),
+  'add-to': (el) => {
+    const r = byId('routines', el.dataset.r), id = own(el.dataset.id);
+    if (!r.items.some((x) => x.exercise_id === id)) store.put('routines', { ...r, items: [...r.items, freshItem(id)] });
+    infoSheet(id);
+  },
   machine: (el) => machineSheet(el.dataset.id),
   'drop-photo': (el) => { if (!confirm('Remove this photo?')) return; photos.remove(el.dataset.id); machineSheet(el.dataset.id); },
   'edit-routine': (el) => { ui.routineId = el.dataset.id; render(); scrollTo(0, 0); },
@@ -563,8 +619,9 @@ const actions = {
 };
 
 document.addEventListener('click', (e) => { const el = e.target.closest('[data-act]'); if (el && !el.disabled) actions[el.dataset.act]?.(el); });
+sheet.addEventListener('cancel', () => setTimeout(render)); // closed with the back gesture or Escape
 document.addEventListener('focusin', (e) => { if (e.target.matches('.set-row input')) e.target.select(); });
-document.addEventListener('input', (e) => { if (e.target.matches('.set-row input')) rowChanged(rowContext(e.target)); });
+document.addEventListener('input', (e) => { if (e.target.dataset.field === 'pick-q') { picker.q = e.target.value; paintPicks(); } if (e.target.matches('.set-row input')) rowChanged(rowContext(e.target)); });
 document.addEventListener('change', (e) => {
   const el = e.target, f = el.dataset.field;
   if (!f) return;

@@ -165,3 +165,9 @@ figure { margin: 0 0 12px; } figure .big { background: var(--floor); border-radi
 .upload { display: block; position: relative; } .upload input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
 .upload span { display: block; text-align: center; border: 1px solid var(--edge); border-radius: 6px; padding: 12px; } .upload input:focus-visible + span { outline: 2px solid var(--chalk); outline-offset: 2px; }
 .credit { margin-top: 24px; }
+
+.chips { display: flex; gap: 6px; overflow-x: auto; margin: 0 -18px 8px; padding: 2px 18px 8px; }
+.chips button { flex: none; border: 1px solid var(--edge); font-size: 15px; padding: 6px 14px; }
+.chips [aria-pressed=true] { background: var(--chalk); color: #131518; border-color: var(--chalk); }
+#picks { min-height: 50vh; } #picks h3 { margin-top: 20px; }
+h2:focus { outline: none; }

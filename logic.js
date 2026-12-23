@@ -52,6 +52,8 @@ export function exerciseSessions(exerciseId, workouts, sets, excludeWorkoutId) {
       target: item ? item.reps : null,
       top: Math.max(...own.map((s) => s.weight)),
       best1rm: Math.max(...own.map((s) => e1rm(s.weight, s.reps))),
+      low: Math.min(...own.map((s) => s.weight)),
+      bestReps: Math.max(...own.map((s) => s.reps)),
       volume: volume(own),
     });
   }
@@ -62,8 +64,11 @@ export function exerciseSessions(exerciseId, workouts, sets, excludeWorkoutId) {
 //  every target rep hit -> go up one step; well short twice in a row -> drop 10%; otherwise hold.
 export function suggest(exercise, reps, sessions) {
   const step = exercise.increment;
+  const assisted = exercise.equipment === 'assisted'; // the number is help, so less is harder
   const last = sessions[sessions.length - 1];
   if (!last) {
+    if (exercise.equipment === 'bodyweight') return { move: 'new', weights: reps.map(() => 0), why: 'First time logged. Leave it at 0 unless you add weight.' };
+    if (assisted) return { move: 'new', weights: reps.map(() => null), why: 'First time logged. Pick enough help to leave 1-3 good reps in the tank.' };
     return { move: 'new', weights: reps.map(() => null), why: 'First time logged. Pick a weight that leaves 1-3 good reps in the tank.' };
   }
   const lastWeight = (i) => (last.sets[i] || last.sets[last.sets.length - 1]).weight;
@@ -77,6 +82,18 @@ export function suggest(exercise, reps, sessions) {
   const target = last.target || reps;
   const prev = sessions[sessions.length - 2];
 
+  const unloaded = last.sets.every((s) => s.weight === 0);
+
+  if (unloaded) {
+    const weights = reps.map(() => 0);
+    if (!hitAll(last, target)) return { move: 'hold', weights, why: 'Hit every target rep to move up.' };
+    return { move: 'up', weights, why: exercise.equipment === 'bodyweight' ? 'Every rep hit last time. Go for 1-2 more per set, or add a little weight.' : assisted ? 'Every rep hit with no help. Time for the unassisted version.' : `Every rep hit last time. Add ${step} kg.` };
+  }
+  if (assisted) {
+    if (hitAll(last, target)) return { move: 'up', weights: reps.map((_, i) => Math.max(0, roundTo(lastWeight(i) - step, 0.25))), why: `Every rep hit last time. Use ${step} kg less help.` };
+    if (wellShort(last, target) && prev && wellShort(prev, prev.target || reps)) return { move: 'down', weights: reps.map((_, i) => roundTo(lastWeight(i) + step, 0.25)), why: `Well short two sessions running. Use ${step} kg more help.` };
+    return { move: 'hold', weights: reps.map((_, i) => lastWeight(i)), why: 'Same help. Hit every target rep to use less.' };
+  }
   if (hitAll(last, target)) {
     return { move: 'up', weights: reps.map((_, i) => roundTo(lastWeight(i) + step, 0.25)), why: `Every rep hit last time. Add ${step} kg.` };
   }
@@ -88,17 +105,24 @@ export function suggest(exercise, reps, sessions) {
 
 // What records does this set break, compared with everything logged before it?
 export function findRecords(set, priorSets, exercise) {
-  if (set.kind !== 'work' || !set.weight) return [];
+  if (set.kind !== 'work') return [];
   const prior = priorSets.filter((s) => s.id !== set.id && s.exercise_id === set.exercise_id && s.kind === 'work');
   // The first session just sets a baseline.
   if (!prior.some((s) => s.workout_id !== set.workout_id)) return [];
   const records = [];
+  const assisted = exercise?.equipment === 'assisted';
+  if (assisted) {
+    if (set.weight < Math.min(...prior.map((s) => s.weight))) records.push({ kind: 'weight', label: 'Least help yet', value: `${set.weight} kg` });
+    const asHard = prior.filter((s) => s.weight <= set.weight);
+    if (asHard.length && set.reps > Math.max(...asHard.map((s) => s.reps))) records.push({ kind: 'reps', label: `Most reps with ${set.weight} kg help`, value: `${set.reps} reps` });
+    return records;
+  }
   const heaviest = Math.max(exercise?.known_best || 0, ...prior.map((s) => s.weight));
   if (set.weight > heaviest) records.push({ kind: 'weight', label: 'Heaviest set', value: `${set.weight} kg` });
   const strongest = Math.max(...prior.map((s) => e1rm(s.weight, s.reps)));
-  if (e1rm(set.weight, set.reps) > strongest + 0.01) records.push({ kind: 'e1rm', label: 'Best estimated 1RM', value: `${Math.round(e1rm(set.weight, set.reps))} kg` });
+  if (exercise?.equipment !== 'bodyweight' && e1rm(set.weight, set.reps) > strongest + 0.01) records.push({ kind: 'e1rm', label: 'Best estimated 1RM', value: `${Math.round(e1rm(set.weight, set.reps))} kg` });
   const atWeight = prior.filter((s) => s.weight >= set.weight);
-  if (atWeight.length && set.reps > Math.max(...atWeight.map((s) => s.reps))) records.push({ kind: 'reps', label: `Most reps at ${set.weight} kg`, value: `${set.reps} reps` });
+  if (atWeight.length && set.reps > Math.max(...atWeight.map((s) => s.reps))) records.push({ kind: 'reps', label: set.weight ? `Most reps at ${set.weight} kg` : 'Most reps', value: `${set.reps} reps` });
   return records;
 }
 

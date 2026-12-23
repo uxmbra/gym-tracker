@@ -50,7 +50,7 @@ export const ROUTINES = [
   ]],
 ];
 
-export const MUSCLES = ['Chest', 'Back', 'Shoulders', 'Rear delts', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Calves', 'Core'];
+export const MUSCLES = ['Chest', 'Back', 'Shoulders', 'Rear delts', 'Biceps', 'Triceps', 'Quads', 'Hamstrings', 'Glutes', 'Adductors', 'Calves', 'Core', 'Traps', 'Forearms'];
 
 // key, label, unit, group, better direction (1 up, -1 down, 0 neutral)
 export const METRICS = [
