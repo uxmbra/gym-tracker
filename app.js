@@ -2,6 +2,8 @@ import * as L from './logic.js';
 import { lineChart, wireCharts, barRows, barbell } from './charts.js';
 import { METRICS, MUSCLES } from './plan.js';
 import { createStore, uid } from './store.js';
+import { machineName, drawing, setupNote, artKey } from './machines.js';
+import { createPhotos, shrink } from './photos.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 const DEMO = new URLSearchParams(location.search).has('demo');
@@ -14,7 +16,7 @@ const parseNum = (v) => { const n = parseFloat(String(v).replace(',', '.')); ret
 const COLORS = ['red', 'yellow', 'blue', 'green', 'white'];
 const safeColor = (c) => (COLORS.includes(c) ? c : 'white');
 
-let client = null, store = null, sync = { pending: 0 };
+let client = null, store = null, photos = null, sync = { pending: 0 };
 const ui = { tab: 'today', workoutId: null, open: null, liftId: null, liftView: 'e1rm', progress: 'lifts', metric: 'weight', routineId: null };
 let drafts = {};
 try { drafts = JSON.parse(localStorage.getItem('gym:drafts')) || {}; } catch { /* storage unavailable */ }
@@ -39,6 +41,7 @@ const ago = (t) => {
 async function boot() {
   if (DEMO) {
     store = createStore({ userId: 'demo' });
+    photos = createPhotos({ userId: 'demo' });
     (await import('./demo.js')).fillDemo(store);
     return render();
   }
@@ -56,6 +59,9 @@ async function boot() {
 
   const userId = session?.user.id || last;
   store = createStore({ client, userId, onStatus: (s) => { sync = s; paintSync(); } });
+  photos = createPhotos({ client, userId });
+  await photos.load();
+  window.addEventListener('online', () => photos.sync().catch(() => {}));
   const cached = db().exercises.length > 0;
   if (cached) render();
   if (offline) { store.status(); if (!cached) renderLogin('You are offline. Connect once to load your data.'); return; }
@@ -63,17 +69,20 @@ async function boot() {
   try {
     const { data: ok, error: e } = await client.rpc('am_i_allowed');
     if (e) throw e;
-    if (!ok) { store.clearLocal(); store = null; return renderDenied(); }
+    if (!ok) { store.clearLocal(); await photos.clear(); store = null; return renderDenied(); }
     try { localStorage.setItem('gym:user', userId); } catch { /* storage unavailable */ }
     await store.pull();
     if (!db().exercises.length) { store.seed(); await store.flush(); await store.pull(); }
-    // Do not redraw under someone who is typing.
-    if (!document.activeElement?.matches('input, textarea') && !sheet.open) render();
+    refresh();
+    photos.sync().then((changed) => { if (changed) refresh(); }).catch(() => toast('Machine photos could not sync. Will try again next time.'));
   } catch (e) {
     if (cached) toast(`Working from this phone. Sync failed: ${e.message}`);
     else renderLogin(`Could not load your data: ${e.message}`);
   }
 }
+
+// Do not redraw under someone who is typing.
+function refresh() { if (!document.activeElement?.matches('input, textarea') && !sheet.open) render(); }
 
 function renderLogin(message) {
   app.innerHTML = `<main class="gate"><h1>Gym<br>Tracker</h1>${barbell(100, 20)}
@@ -204,6 +213,7 @@ function exerciseCard(w, item, idx, { rows, tip }, open) {
   const arrow = { up: '▲', down: '▼', hold: '=', new: '+' }[tip.move];
   const warm = (idx === 0 || e.equipment === 'barbell') && !done ? L.warmups(parseNum(rows[0]?.weight), e.bar_weight, e.increment) : [];
   return `<article class="ex open">${head}
+    ${machineRow(e)}
     ${e.cue ? `<p class="cue">${esc(e.cue)}</p>` : ''}
     <p class="tip-line"><b class="${tip.move}">${arrow}</b> ${esc(tip.why)}</p>
     ${last ? `<p class="muted">Last (${day(last.workout.started_at, { day: 'numeric', month: 'short' })}): ${last.sets.map((s) => `${kg(s.weight)} × ${s.reps}`).join(', ')}</p>` : e.known_best ? `<p class="muted">Your best before tracking: about ${kg(e.known_best)} kg</p>` : ''}
@@ -217,6 +227,25 @@ function exerciseCard(w, item, idx, { rows, tip }, open) {
     </div>
     <div class="ex-tools"><button data-act="add-set" data-i="${idx}">Add set</button><button data-act="drop-set" data-i="${idx}">Remove set</button><button data-act="swap-ex" data-i="${idx}">Swap</button><button data-act="drop-ex" data-i="${idx}">Remove</button></div>
   </article>`;
+}
+function machineRow(e) {
+  const photo = photos.get(e.id), art = drawing(e), name = machineName(e);
+  return `<button class="machine" data-act="machine" data-id="${e.id}">${photo ? `<img class="photo" src="${photo}" alt="">` : art ? `<img class="art" src="${art}" alt="">` : ''}<span>${esc(name || 'Add machine name')}<small>${photo ? 'Your photo' : art ? 'See it bigger or add a photo' : 'Add a photo'}</small></span></button>`;
+}
+function saveMachineName(el) {
+  const e = byId('exercises', el.dataset.id), v = el.value.trim();
+  if (e && v !== machineName(e)) store.put('exercises', { ...e, machine: v });
+}
+function machineSheet(id) {
+  const e = ex(id), photo = photos.get(id), art = drawing(e), note = setupNote(e);
+  openSheet(`<h2>${esc(e.name)}</h2>
+    ${photo ? `<img class="big photo" src="${photo}" alt="Your photo of the machine">` : ''}
+    ${art ? `<figure><img class="big art" src="${art}" alt="Drawing of ${esc(e.name)}"><figcaption>The two ends of the movement</figcaption></figure>` : ''}
+    ${note ? `<p class="muted">${note}</p>` : ''}
+    <label class="field"><span>Machine name</span><input data-field="machine" data-id="${id}" maxlength="80" value="${esc(machineName(e))}" placeholder="Brand or number on the machine"></label>
+    <label class="upload"><input type="file" accept="image/*" data-field="photo" data-id="${id}"><span>${photo ? 'Replace photo' : 'Take or choose a photo'}</span></label>
+    ${photo ? `<button class="danger wide" data-act="drop-photo" data-id="${id}">Remove photo</button>` : ''}
+    <button class="primary wide" data-act="close-sheet">Done</button>`);
 }
 const stepper = (f, v, mode, label) => `<span class="stepper"><button data-act="step" data-f="${f}" data-d="-1" aria-label="${label} down" tabindex="-1">−</button><input data-f="${f}" inputmode="${mode}" value="${esc(v)}" aria-label="${label}" autocomplete="off"><button data-act="step" data-f="${f}" data-d="1" aria-label="${label} up" tabindex="-1">+</button></span>`;
 
@@ -406,16 +435,16 @@ function viewPlan() {
     <label class="field"><span>Name</span><input data-field="routine-name" maxlength="80" value="${esc(r.name)}"></label>
     ${r.items.map((it, i) => `<article class="ex plan"><div class="row"><b>${esc(ex(it.exercise_id).name)}</b><span><button class="ghost" data-act="move" data-i="${i}" data-d="-1" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button><button class="ghost" data-act="move" data-i="${i}" data-d="1" aria-label="Move down" ${i < r.items.length - 1 ? '' : 'disabled'}>↓</button></span></div>
       <div class="grid2"><label class="field"><span>Reps per set</span><input data-field="reps" data-i="${i}" value="${it.reps.join(', ')}"></label><label class="field"><span>Rest, seconds</span><input data-field="rest" data-i="${i}" inputmode="numeric" value="${it.rest}"></label></div>
-      <div class="ex-tools"><button data-act="edit-ex" data-id="${it.exercise_id}">Edit exercise</button><button data-act="plan-drop" data-i="${i}">Remove</button></div></article>`).join('')}
+      <div class="ex-tools"><button data-act="machine" data-id="${it.exercise_id}">Machine</button><button data-act="edit-ex" data-id="${it.exercise_id}">Edit exercise</button><button data-act="plan-drop" data-i="${i}">Remove</button></div></article>`).join('')}
     <button class="ghost wide" data-act="plan-add">Add exercise</button>`;
   const p = prefs();
   return `<h1>Plan</h1><section><h2>Your rotation</h2><div class="list">${routines().map((x) => `<button data-act="edit-routine" data-id="${x.id}"><i class="chip ${safeColor(x.color)}"></i><span>${esc(x.name)}<small>${x.items.length} exercises, ${x.items.reduce((t, i) => t + i.reps.length, 0)} sets</small></span><small>Edit</small></button>`).join('')}</div><p class="muted">Whichever one you did longest ago comes up next, with a rest day suggested after six in a row.</p></section>
     <section><h2>Settings</h2><label class="switch"><input type="checkbox" data-field="sound" ${p.sound ? 'checked' : ''}><span>Beep when rest is over</span></label><label class="switch"><input type="checkbox" data-field="vibrate" ${p.vibrate ? 'checked' : ''}><span>Vibrate (Android only)</span></label></section>
-    <section><h2>Your data</h2><div class="two"><button class="ghost" data-act="export-csv">Sets as CSV</button><button class="ghost" data-act="export-json">Full backup</button></div>${DEMO ? '' : '<button class="danger wide" data-act="signout">Sign out</button>'}</section>`;
+    <section><h2>Your data</h2><div class="two"><button class="ghost" data-act="export-csv">Sets as CSV</button><button class="ghost" data-act="export-json">Full backup</button></div>${DEMO ? '' : '<button class="danger wide" data-act="signout">Sign out</button>'}<p class="muted credit">Exercise drawings by <a href="https://github.com/everkinetic/data" target="_blank" rel="noopener">Everkinetic</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>, edited.</p></section>`;
 }
 function pickExercise(title, act, i = '') {
   const groups = MUSCLES.map((m) => [m, db().exercises.filter((e) => e.muscle === m && !e.archived).sort((a, b) => a.name.localeCompare(b.name))]).filter(([, es]) => es.length);
-  openSheet(`<h2>${title}</h2><button class="ghost wide" data-act="new-ex" data-then="${act}" data-i="${i}">Create a new exercise</button>${groups.map(([m, es]) => `<h3>${m}</h3><div class="list">${es.map((e) => `<button data-act="picked" data-then="${act}" data-i="${i}" data-id="${e.id}"><span>${esc(e.name)}</span></button>`).join('')}</div>`).join('')}<button class="ghost wide" data-act="close-sheet">Cancel</button>`);
+  openSheet(`<h2>${title}</h2><button class="ghost wide" data-act="new-ex" data-then="${act}" data-i="${i}">Create a new exercise</button>${groups.map(([m, es]) => `<h3>${m}</h3><div class="list">${es.map((e) => `<button data-act="picked" data-then="${act}" data-i="${i}" data-id="${e.id}">${photos.get(e.id) ? `<img class="mini photo" src="${photos.get(e.id)}" alt="">` : drawing(e) ? `<img class="mini art" src="${drawing(e)}" alt="" loading="lazy">` : ''}<span>${esc(e.name)}<small>${esc(machineName(e))}</small></span></button>`).join('')}</div>`).join('')}<button class="ghost wide" data-act="close-sheet">Cancel</button>`);
 }
 function exerciseSheet(e, then = '', i = '') {
   const kinds = ['barbell', 'dumbbell', 'cable', 'machine', 'bodyweight'];
@@ -462,8 +491,10 @@ const actions = {
     if (error) renderLogin(error.message);
   },
   signout: async () => {
-    if (store?.pending && !confirm(`${store.pending} changes haven't synced yet and will be lost. Sign out anyway?`)) return;
+    const waiting = (store?.pending || 0) + (photos?.pending || 0);
+    if (waiting && !confirm(`${waiting} changes haven't synced yet and will be lost. Sign out anyway?`)) return;
     store?.clearLocal();
+    await photos?.clear();
     drafts = {}; saveDrafts();
     localStorage.removeItem('gym:user');
     await client.auth.signOut({ scope: 'local' });
@@ -511,7 +542,9 @@ const actions = {
   body: (el) => bodySheet(el.dataset.source),
   'edit-body': (el) => { const b = byId('body_entries', el.dataset.id); bodySheet(b.source, b); },
   'delete-body': (el) => { if (!confirm('Delete this entry? This cannot be undone.')) return; store.del('body_entries', el.dataset.id); sheet.close(); render(); },
-  'close-sheet': () => sheet.close(),
+  'close-sheet': () => { sheet.close(); render(); },
+  machine: (el) => machineSheet(el.dataset.id),
+  'drop-photo': (el) => { if (!confirm('Remove this photo?')) return; photos.remove(el.dataset.id); machineSheet(el.dataset.id); },
   'edit-routine': (el) => { ui.routineId = el.dataset.id; render(); scrollTo(0, 0); },
   'plan-back': () => { ui.routineId = null; render(); },
   'plan-add': () => pickExercise('Add exercise', 'plan'),
@@ -536,6 +569,11 @@ document.addEventListener('change', (e) => {
   const el = e.target, f = el.dataset.field;
   if (!f) return;
   if (f === 'lift') { ui.liftId = el.value; render(); }
+  else if (f === 'machine') saveMachineName(el);
+  else if (f === 'photo') {
+    const file = el.files[0], id = el.dataset.id;
+    if (file) shrink(file).then((d) => { const name = $('[data-field=machine]', sheet); if (name) saveMachineName(name); photos.set(id, d); machineSheet(id); render(); }).catch(() => toast("That picture couldn't be opened. Try a JPG or take a new one."));
+  }
   else if (f === 'metric') { ui.metric = el.value; render(); }
   else if (f === 'notes') store.put('workouts', { ...byId('workouts', ui.workoutId), notes: el.value });
   else if (f === 'sound' || f === 'vibrate') { const s = db().settings[0]; store.put('settings', { id: s?.id || uid(), data: { ...prefs(), [f]: el.checked } }); }
@@ -563,7 +601,7 @@ document.addEventListener('submit', (e) => {
     const name = fd.get('name').trim(), old = byId('exercises', form.dataset.id);
     if (!name) return;
     if (db().exercises.some((x) => x.id !== old?.id && x.name.toLowerCase() === name.toLowerCase())) return toast('You already have an exercise with that name.');
-    const row = { ...(old || { id: uid(), archived: false }), name, muscle: fd.get('muscle'), equipment: fd.get('equipment'), increment: Math.max(0.25, parseNum(fd.get('increment')) || 2.5), bar_weight: Math.max(0, parseNum(fd.get('bar')) || 0), cue: fd.get('cue') };
+    const row = { ...(old ? { ...old, art: artKey(old) } : { id: uid(), archived: false }), name, muscle: fd.get('muscle'), equipment: fd.get('equipment'), increment: Math.max(0.25, parseNum(fd.get('increment')) || 2.5), bar_weight: Math.max(0, parseNum(fd.get('bar')) || 0), cue: fd.get('cue') };
     store.put('exercises', row);
     if (form.dataset.then) useExercise(form.dataset.then, row.id, form.dataset.i); else { sheet.close(); render(); }
   }

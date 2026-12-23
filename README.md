@@ -7,3 +7,5 @@ A phone-first workout and body tracker: sets and reps, rest timer, records, next
 - Changes save on the phone first and sync when there is signal.
 
 Run locally: `python3 -m http.server`. Test: `node --test tests/*.mjs`.
+
+Exercise drawings by Everkinetic, CC BY-SA 4.0. See `art/CREDITS.md`.

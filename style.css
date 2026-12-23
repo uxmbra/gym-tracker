@@ -154,3 +154,14 @@ dialog::backdrop { background: rgb(0 0 0 / .6); }
 .sheet-in { padding: 24px 18px calc(env(safe-area-inset-bottom) + 20px); }
 @media (min-width: 700px) { dialog { margin: auto; border-radius: 14px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.ex.open > .machine { display: flex; align-items: center; gap: 12px; width: calc(100% - 28px); text-align: left; background: var(--floor); padding: 8px 12px 8px 8px; margin-bottom: 12px; font-weight: 500; }
+.machine small { display: block; font-weight: 400; }
+.machine img { flex: none; width: 128px; height: 72px; }
+.art { object-fit: contain; } .photo { object-fit: cover; border-radius: 4px; }
+.mini { flex: none; width: 76px; height: 42px; }
+.big { display: block; width: 100%; } .big.photo { max-height: 46vh; object-fit: contain; margin-bottom: 12px; }
+figure { margin: 0 0 12px; } figure .big { background: var(--floor); border-radius: 6px; } figcaption { color: var(--steel); font-size: 14px; margin-top: 6px; }
+.upload { display: block; position: relative; } .upload input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.upload span { display: block; text-align: center; border: 1px solid var(--edge); border-radius: 6px; padding: 12px; } .upload input:focus-visible + span { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.credit { margin-top: 24px; }
