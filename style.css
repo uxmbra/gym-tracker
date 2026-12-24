@@ -171,3 +171,7 @@ figure { margin: 0 0 12px; } figure .big { background: var(--floor); border-radi
 .chips [aria-pressed=true] { background: var(--chalk); color: #131518; border-color: var(--chalk); }
 #picks { min-height: 50vh; } #picks h3 { margin-top: 20px; }
 h2:focus { outline: none; }
+
+.load-total { font-size: 15px; color: var(--steel); margin: 0 0 8px; } .load-total b { color: var(--chalk); font-weight: 600; }
+.load-total button { color: var(--steel); text-decoration: underline; padding: 8px 4px; }
+.load { margin-bottom: 4px; }

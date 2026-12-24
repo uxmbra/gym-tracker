@@ -92,12 +92,14 @@ async function boot() {
   await photos.load();
   window.addEventListener('online', () => photos.sync().catch(() => {}));
   const cached = db().exercises.length > 0;
+  countBars(false);
   if (cached) render();
   if (offline) { store.status(); if (!cached) renderLogin('You are offline. Connect once to load your data.'); return; }
 
   try {
     await store.pull();
     lastPull = Date.now();
+    countBars(true);
     if (!coach && !db().exercises.length) { store.seed(); await store.flush(); await store.pull(); }
     refresh();
     photos.sync().then((changed) => { if (changed) refresh(); }).catch(() => toast('Machine photos could not sync. Will try again next time.'));
@@ -122,7 +124,7 @@ let lastPull = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !client || !store || ui.workoutId || Date.now() - lastPull < 60e3) return;
   lastPull = Date.now();
-  store.pull().then(refresh).catch(() => { lastPull = 0; });
+  store.pull().then(() => { countBars(true); refresh(); }).catch(() => { lastPull = 0; });
 });
 
 function renderLogin(message) {
@@ -164,6 +166,39 @@ function toast(html, cls = '') {
 const hideToast = () => { toastEl.className = ''; };
 function openSheet(html) { hideToast(); sheet.innerHTML = `<div class="sheet-in">${html}</div>`; if (!sheet.open) sheet.showModal(); }
 
+/* ---------- bar weight ---------- */
+
+// Sets store the full load. People type only what they add to the bar.
+const round2 = (n) => Math.round(n * 100) / 100;
+const added = (s) => Math.max(0, round2(s.weight - (s.bar || 0)));
+const addedLabel = (total, bar) => (bar ? (total > bar ? `${kg(total - bar)} kg + bar` : 'Bar only') : `${kg(total)} kg`);
+// Sets from before the bar was counted have no bar recorded: count it once, then mark them.
+function countBars(sync) {
+  for (const s of [...db().workout_sets]) {
+    const e = s.bar == null && byId('exercises', s.exercise_id);
+    if (!e) continue;
+    const row = { ...s, weight: round2(s.weight + e.bar_weight), bar: e.bar_weight };
+    if (sync && !coach) store.put('workout_sets', row); else Object.assign(s, row);
+  }
+}
+function loadView(e, plates, bar) {
+  if (!bar) return e.equipment === 'barbell' ? `<p class="load-total">No bar weight set. <button data-act="bar" data-id="${e.id}">Set bar</button></p>` : '';
+  const what = e.equipment === 'barbell' ? 'bar' : 'machine';
+  return `${e.equipment === 'barbell' ? barbell(plates + bar, bar) : ''}<p class="load-total"><b>${kg(plates + bar)} kg total</b> with the ${kg(bar)} kg ${what} <button data-act="bar" data-id="${e.id}">Change ${what}</button></p>`;
+}
+function barSheet(id) {
+  const e = ex(id);
+  openSheet(`<form data-form="bar" data-id="${id}"><h2 tabindex="-1" autofocus>Bar weight</h2><p class="muted">Counted on top of whatever you enter for ${esc(e.name)}. Bars often have their weight printed on the end.</p>
+    <div class="chips">${[[20, 'Full bar'], [15, 'Lighter bar'], [10, 'EZ or short bar'], [0, 'None']].map(([v, t]) => `<button type="button" data-act="pick-bar" data-v="${v}">${v} kg<small> ${t}</small></button>`).join('')}</div>
+    <label class="field"><span>Bar, kg</span><input name="bar" inputmode="decimal" autocomplete="off" value="${e.bar_weight}"></label>
+    <button class="primary wide">Save</button><button type="button" class="ghost wide" data-act="close-sheet">Cancel</button></form>`);
+}
+function setBar(id, bar) {
+  store.put('exercises', { ...byId('exercises', id), bar_weight: bar });
+  // The plates in the open session were right, only the bar was not. Earlier sessions keep the bar they were logged with.
+  if (ui.workoutId) for (const s of setsOf(ui.workoutId)) if (s.exercise_id === id) store.put('workout_sets', { ...s, weight: round2(added(s) + bar), bar });
+}
+
 /* ---------- today ---------- */
 
 function viewToday() {
@@ -182,7 +217,7 @@ function viewToday() {
   let hero = '';
   if (live) hero = `<section class="hero ${colorOf(live)}"><p>In progress</p><h1>${esc(live.title)}</h1><button class="primary" data-act="resume" data-id="${live.id}">Carry on</button></section>`;
   else if (next) hero = `<section class="hero ${safeColor(next.color)}"><p>${trainedToday ? 'Done for today. Up next' : 'Up next'}</p><h1>${esc(next.name)}</h1>
-      <ol>${next.items.map((it) => { const s = tipFor(it); const top = Math.max(...s.weights.map((x) => x || 0)); return `<li><span>${esc(ex(it.exercise_id).name)}</span><span class="num">${top ? `${kg(top)} kg${s.move === 'up' ? ' ▲' : ''}` : it.reps.join('/')}</span></li>`; }).join('')}</ol>
+      <ol>${next.items.map((it) => { const s = tipFor(it); const top = Math.max(...s.weights.map((x) => x || 0)); return `<li><span>${esc(ex(it.exercise_id).name)}</span><span class="num">${top ? `${addedLabel(top, ex(it.exercise_id).bar_weight)}${s.move === 'up' ? ' ▲' : ''}` : it.reps.join('/')}</span></li>`; }).join('')}</ol>
       ${freshWarning(next)}
       <button class="primary" data-act="start" data-id="${next.id}">Start session</button></section>`;
 
@@ -214,13 +249,13 @@ function openWorkout(id) { ui.workoutId = id; ui.open = null; keepAwake(); rende
 function rowsFor(w, idx) {
   const item = w.items[idx];
   const own = setsOf(w.id).filter((s) => s.exercise_id === item.exercise_id && s.kind === 'work');
-  const tip = tipFor(item, w.id);
+  const tip = tipFor(item, w.id), { bar_weight } = ex(item.exercise_id);
   const n = Math.max(item.reps.length, ...own.map((s) => s.position + 1));
   let carry = null;
   const rows = Array.from({ length: n }, (_, i) => {
     const done = own.find((s) => s.position === i);
     const d = drafts[`${w.id}:${item.exercise_id}:${i}`] || {};
-    const weight = d.w ?? done?.weight ?? tip.weights[i] ?? carry ?? '';
+    const weight = d.w ?? (done ? added(done) : null) ?? (tip.weights[i] == null ? null : added({ weight: tip.weights[i], bar: bar_weight })) ?? carry ?? '';
     const reps = d.r ?? done?.reps ?? item.reps[i] ?? item.reps[item.reps.length - 1] ?? 10;
     if (done || d.w != null) carry = weight;
     return { i, done, weight, reps };
@@ -252,16 +287,16 @@ function exerciseCard(w, item, idx, { rows, tip }, open) {
   if (!open) return `<article class="ex">${head}</article>`;
   const cur = rows.find((r) => !r.done) || rows[rows.length - 1];
   const arrow = { up: '▲', down: '▼', hold: '=', new: '+' }[tip.move];
-  const warm = !['bodyweight', 'assisted'].includes(e.equipment) && (idx === 0 || e.equipment === 'barbell') && !done ? L.warmups(parseNum(rows[0]?.weight), e.bar_weight, e.increment) : [];
+  const warm = !['bodyweight', 'assisted'].includes(e.equipment) && (idx === 0 || e.equipment === 'barbell') && !done ? L.warmups((parseNum(rows[0]?.weight) ?? NaN) + e.bar_weight, e.bar_weight, e.increment) : [];
   return `<article class="ex open">${head}
     ${machineRow(e)}
     ${e.cue ? `<p class="cue">${esc(e.cue)}</p>` : ''}
     <p class="tip-line"><b class="${tip.move}">${arrow}</b> ${esc(tip.why)}</p>
-    ${last ? `<p class="muted">Last (${day(last.workout.started_at, { day: 'numeric', month: 'short' })}): ${last.sets.map((s) => `${kg(s.weight)} × ${s.reps}`).join(', ')}</p>` : e.known_best ? `<p class="muted">Your best before tracking: about ${kg(e.known_best)} kg</p>` : ''}
-    ${warm.length ? `<p class="muted">Warm-up: ${warm.map((s) => `${kg(s.weight)} × ${s.reps}`).join(', ')}</p>` : ''}
-    ${e.equipment === 'barbell' ? `<div class="load-slot">${barbell(parseNum(cur.weight) ?? e.bar_weight, e.bar_weight)}</div>` : ''}
+    ${last ? `<p class="muted">Last (${day(last.workout.started_at, { day: 'numeric', month: 'short' })})${e.bar_weight ? ', added to bar' : ''}: ${last.sets.map((s) => `${kg(added(s))} × ${s.reps}`).join(', ')}</p>` : e.known_best ? `<p class="muted">Your best before tracking: about ${kg(e.known_best)} kg</p>` : ''}
+    ${warm.length ? `<p class="muted">Warm-up: ${warm.map((s) => `${e.bar_weight && s.weight <= e.bar_weight ? 'bar only' : kg(s.weight - e.bar_weight)} × ${s.reps}`).join(', ')}</p>` : ''}
+    <div class="load-slot">${loadView(e, parseNum(cur.weight) ?? 0, cur.done?.bar ?? e.bar_weight)}</div>
     <div class="sets">
-      <div class="set-row labels"><span>Set</span><span>${{ assisted: 'Help, kg', bodyweight: 'Added, kg' }[e.equipment] || 'Weight, kg'}</span><span>Reps</span><span></span></div>
+      <div class="set-row labels"><span>Set</span><span>${{ assisted: 'Help, kg', bodyweight: 'Added, kg' }[e.equipment] || (e.bar_weight ? (e.equipment === 'barbell' ? 'Added to bar, kg' : 'Added, kg') : 'Weight, kg')}</span><span>Reps</span><span></span></div>
       ${rows.map((r) => `<div class="set-row ${r.done ? 'done' : ''}" data-ex="${idx}" data-set="${r.i}"><span class="num">${r.i + 1}</span>
         ${stepper('w', r.weight, 'decimal', `Set ${r.i + 1} weight`)}${stepper('r', r.reps, 'numeric', `Set ${r.i + 1} reps`)}
         <button class="tick" data-act="tick" aria-pressed="${!!r.done}" aria-label="Set ${r.i + 1} done">✓</button></div>`).join('')}
@@ -300,10 +335,11 @@ function rowChanged(c) {
   drafts[c.key] = { w: c.wEl.value, r: c.rEl.value };
   saveDrafts();
   const slot = $('.load-slot', c.row.closest('.ex'));
-  if (slot) slot.innerHTML = barbell(parseNum(c.wEl.value) ?? c.e.bar_weight, c.e.bar_weight);
+  const bar = c.done?.bar ?? c.e.bar_weight;
+  if (slot) slot.innerHTML = loadView(c.e, parseNum(c.wEl.value) ?? 0, bar);
   if (c.done) {
-    const weight = parseNum(c.wEl.value), reps = Math.round(parseNum(c.rEl.value) || 0);
-    if (validSet(weight, reps)) store.put('workout_sets', { ...c.done, weight, reps });
+    const plates = parseNum(c.wEl.value), reps = Math.round(parseNum(c.rEl.value) || 0);
+    if (validSet(plates, reps)) store.put('workout_sets', { ...c.done, weight: round2(plates + bar), bar, reps });
   }
 }
 const validSet = (weight, reps) => weight != null && weight >= 0 && weight <= 2000 && reps >= 1 && reps <= 200;
@@ -311,10 +347,10 @@ const validSet = (weight, reps) => weight != null && weight >= 0 && weight <= 20
 function tick(el) {
   const c = rowContext(el);
   if (c.done) { store.del('workout_sets', c.done.id); return render(); }
-  const weight = parseNum(c.wEl.value), reps = Math.round(parseNum(c.rEl.value) || 0);
-  if (!validSet(weight, reps)) { (weight == null ? c.wEl : c.rEl).focus(); return toast(weight == null ? 'Enter the weight first. Use 0 for bodyweight.' : 'Check the weight and reps.'); }
+  const plates = parseNum(c.wEl.value), reps = Math.round(parseNum(c.rEl.value) || 0), bar = c.e.bar_weight;
+  if (!validSet(plates, reps)) { (plates == null ? c.wEl : c.rEl).focus(); return toast(plates == null ? `Enter the weight first. Use 0 for ${bar ? 'the bar on its own' : 'bodyweight'}.` : 'Check the weight and reps.'); }
   const past = !!c.w.finished_at;
-  const set = { id: uid(), workout_id: c.w.id, exercise_id: c.item.exercise_id, position: c.i, weight, reps, kind: 'work', done_at: past ? c.w.started_at : new Date().toISOString() };
+  const set = { id: uid(), workout_id: c.w.id, exercise_id: c.item.exercise_id, position: c.i, weight: round2(plates + bar), bar, reps, kind: 'work', done_at: past ? c.w.started_at : new Date().toISOString() };
   const records = past ? [] : L.findRecords(set, db().workout_sets, c.e);
   store.put('workout_sets', set);
   delete drafts[c.key];
@@ -419,7 +455,7 @@ function viewLifts() {
     <div class="seg small">${Object.entries(views).map(([k, [t]]) => `<button data-act="lift-view" data-v="${k}" aria-pressed="${view === k}">${t}</button>`).join('')}</div>
     <h3>${label}, ${unit} per session</h3>${lineChart(ss.map((s) => ({ t: +new Date(s.workout.started_at), v: s[field] })), { unit, label })}
     <details><summary>Every session</summary><table><tr><th>Date</th><th>Sets</th>${normal ? '<th>1RM</th>' : ''}</tr>${[...ss].reverse().map((s) => `<tr><td>${day(s.workout.started_at, { day: 'numeric', month: 'short' })}</td><td>${s.sets.map((x) => `${kg(x.weight)}×${x.reps}`).join(', ')}</td>${normal ? `<td>${Math.round(s.best1rm)}</td>` : ''}</tr>`).join('')}</table></details>
-    ${normal ? '<p class="muted">Estimated 1RM is a calculation from your sets, not a weight to go and try.</p>' : ''}</section>
+    ${ss.some((s) => s.sets.some((x) => x.bar)) ? '<p class="muted">Weights here include the bar.</p>' : ''}${normal ? '<p class="muted">Estimated 1RM is a calculation from your sets, not a weight to go and try.</p>' : ''}</section>
     <section><h2>Working sets this week</h2>${barRows(MUSCLES.map((m) => ({ label: m, value: week.get(m) || 0 })).filter((r) => r.value), '') || ''}<p class="muted">Around 10 to 20 hard sets a week per muscle suits most people. Direct sets only; presses also work your triceps and rows your biceps.</p></section>`;
 }
 function viewHistory() {
@@ -516,6 +552,7 @@ function readWorkout(w) {
   const sets = setsOf(w.id), ids = [...new Set([...w.items.map((i) => i.exercise_id), ...sets.map((s) => s.exercise_id)])];
   return `<header class="wo-head"><button class="ghost" data-act="leave">Back</button><div><h1>${esc(w.title)}</h1><p class="muted">${day(w.started_at)} · ${L.workSets(sets).length} sets · ${kg(Math.round(lifted(sets)))} kg${w.finished_at ? '' : ' · in progress'}</p></div></header>
     <div class="list">${ids.map((id) => exerciseLine(id, sets.filter((s) => s.exercise_id === id).sort((a, b) => a.position - b.position).map((s) => `${kg(s.weight)} × ${s.reps}`).join(', ') || 'Skipped', '')).join('')}</div>
+    ${sets.some((s) => s.bar) ? '<p class="muted">Weights include the bar.</p>' : ''}
     ${w.notes ? `<h3>Notes</h3><p>${esc(w.notes)}</p>` : ''}`;
 }
 // Library items get the id "lib:<name>" until they are added, then become a normal exercise.
@@ -567,7 +604,7 @@ function exerciseSheet(e, then = '', i = '') {
     <div class="grid2"><label class="field"><span>Muscle</span><select name="muscle">${MUSCLES.map((m) => `<option ${e?.muscle === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
     <label class="field"><span>Type</span><select name="equipment">${kinds.map((k) => `<option ${e?.equipment === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
     <label class="field"><span>Smallest jump, kg</span><input name="increment" inputmode="decimal" value="${e?.increment ?? 2.5}"></label>
-    <label class="field"><span>Empty bar, kg</span><input name="bar" inputmode="decimal" value="${e?.bar_weight ?? 0}"></label></div>
+    <label class="field"><span>Bar (added for you), kg</span><input name="bar" inputmode="decimal" value="${e?.bar_weight ?? 0}"></label></div>
     <label class="field"><span>Form reminder</span><input name="cue" value="${esc(e?.cue)}"></label>
     <button class="primary wide">Save</button><button type="button" class="ghost wide" data-act="close-sheet">Cancel</button></form>`);
 }
@@ -667,6 +704,8 @@ const actions = {
     if (!r.items.some((x) => x.exercise_id === id)) store.put('routines', { ...r, items: [...r.items, freshItem(id)] });
     infoSheet(id);
   },
+  bar: (el) => barSheet(el.dataset.id),
+  'pick-bar': (el) => { $('input[name=bar]', sheet).value = el.dataset.v; },
   machine: (el) => (coach ? infoSheet : machineSheet)(el.dataset.id),
   'drop-photo': (el) => { if (!confirm('Remove this photo?')) return; photos.remove(el.dataset.id); machineSheet(el.dataset.id); },
   'edit-routine': (el) => { ui.routineId = el.dataset.id; render(); scrollTo(0, 0); },
@@ -684,8 +723,8 @@ const actions = {
   'export-csv': () => {
     // A leading quote stops spreadsheets running a name as a formula.
     const q = (v) => { const s = String(v ?? ''); return `"${(/^[=+\-@]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`; };
-    const rows = [...db().workout_sets].sort((a, b) => (a.done_at < b.done_at ? -1 : 1)).map((s) => [q(L.gymDay(s.done_at)), q(byId('workouts', s.workout_id)?.title), q(ex(s.exercise_id).name), s.position + 1, s.weight, s.reps].join(','));
-    download(`gym-sets-${L.isoDate(new Date())}.csv`, 'text/csv', ['Date,Session,Exercise,Set,Weight kg,Reps', ...rows].join('\n'));
+    const rows = [...db().workout_sets].sort((a, b) => (a.done_at < b.done_at ? -1 : 1)).map((s) => [q(L.gymDay(s.done_at)), q(byId('workouts', s.workout_id)?.title), q(ex(s.exercise_id).name), s.position + 1, s.weight, s.bar || 0, s.reps].join(','));
+    download(`gym-sets-${L.isoDate(new Date())}.csv`, 'text/csv', ['Date,Session,Exercise,Set,Total kg,Of which bar kg,Reps', ...rows].join('\n'));
   },
 };
 
@@ -725,6 +764,7 @@ document.addEventListener('change', (e) => {
 document.addEventListener('submit', (e) => {
   e.preventDefault();
   const form = e.target, fd = new FormData(form), kind = form.dataset.form;
+  if (kind === 'bar') { const v = parseNum(fd.get('bar')); if (v == null || v < 0 || v > 200) return toast('Enter a bar weight between 0 and 200 kg.'); setBar(form.dataset.id, v); sheet.close(); return render(); }
   if (kind === 'routine') { const name = fd.get('name').trim(); if (!name) return; sheet.close(); addRoutine(name); actions['plan-add'](); }
   if (kind === 'past') { sheet.close(); startWorkout(fd.get('routine'), new Date(`${fd.get('date')}T20:00`)); }
   if (kind === 'body') {

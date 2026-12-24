@@ -25,7 +25,7 @@ export function fillDemo(store) {
       level[ex.id] ??= START[ex.name] ?? 20;
       const hit = rnd() > 0.45;
       item.reps.forEach((reps, i) => store.put('workout_sets', {
-        id: uid(), workout_id: w.id, exercise_id: ex.id, position: i, kind: 'work',
+        id: uid(), workout_id: w.id, exercise_id: ex.id, position: i, kind: 'work', bar: ex.bar_weight,
         weight: level[ex.id] + i * ex.increment, reps: hit ? reps : Math.max(1, reps - (i === item.reps.length - 1 ? 2 : i ? 1 : 0)),
         done_at: new Date(+start + (k * 10 + i * 3) * 60e3).toISOString(),
       }));
