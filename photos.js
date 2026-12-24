@@ -48,7 +48,7 @@ export function createPhotos({ client = null, userId }) {
       if (rec.state === 'del') await erase(rec.id);
       else { rec.state = 'ok'; await write(rec); }
     }
-    const { data: list, error } = await table().select('id, updated_at');
+    const { data: list, error } = await table().select('id, updated_at').eq('user_id', userId);
     if (error) throw error;
     let changed = false;
     const remote = new Map(list.map((r) => [r.id, Date.parse(r.updated_at)]));

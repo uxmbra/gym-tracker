@@ -8,6 +8,17 @@ const PAGE = 1000;
 const empty = () => Object.fromEntries(TABLES.map((t) => [t, []]));
 export const uid = () => crypto.randomUUID();
 
+// Sessions can be written by someone else, so only well-formed ones reach the screen.
+const UUID = /^[0-9a-f-]{36}$/i;
+const whole = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+export function cleanRoutine(r) {
+  const items = (Array.isArray(r.items) ? r.items : [])
+    .filter((i) => i && UUID.test(i.exercise_id) && Array.isArray(i.reps) && i.reps.length)
+    .slice(0, 40)
+    .map((i) => ({ exercise_id: i.exercise_id, reps: i.reps.slice(0, 12).map((n) => whole(n, 1, 200, 10)), rest: whole(i.rest, 10, 900, 90) }));
+  return { ...r, items };
+}
+
 export function createStore({ client = null, userId, onStatus = () => {} }) {
   const key = `gym:${userId}`;
   const persist = !!client;
@@ -88,9 +99,9 @@ export function createStore({ client = null, userId, onStatus = () => {} }) {
   async function fetchAll(fresh) {
     for (const t of TABLES) {
       for (let from = 0; ; from += PAGE) {
-        const { data: rows, error } = await client.from(t).select('*').order('id').range(from, from + PAGE - 1);
+        const { data: rows, error } = await client.from(t).select('*').eq('user_id', userId).order('id').range(from, from + PAGE - 1);
         if (error) throw error;
-        fresh[t].push(...rows.map(({ user_id, ...r }) => r));
+        fresh[t].push(...rows.map(({ user_id, ...r }) => (t === 'routines' ? cleanRoutine(r) : r)));
         if (rows.length < PAGE) break;
       }
     }

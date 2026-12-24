@@ -5,7 +5,7 @@ const mem = new Map();
 globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
 globalThis.window = { addEventListener() {} };
 Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true });
-const { createStore, TABLES } = await import('../store.js');
+const { createStore, cleanRoutine, TABLES } = await import('../store.js');
 
 function server() {
   const t = Object.fromEntries(TABLES.map((n) => [n, new Map()]));
@@ -13,7 +13,7 @@ function server() {
   s.client = { from: (n) => ({
     upsert: async (r) => { await 0; if (s.down) return { error: { message: 'down' } }; t[n].set(r.id, r); return {}; },
     delete: () => ({ eq: async (_, id) => { if (s.down) return { error: { message: 'down' } }; t[n].delete(id); return {}; } }),
-    select: () => ({ order: () => ({ range: async (a, b) => { const data = [...t[n].values()].sort((x, y) => (x.id < y.id ? -1 : 1)).slice(a, b + 1); await s.onRead?.(n); return { data }; } }) }),
+    select: () => ({ eq: (_, uid) => ({ order: () => ({ range: async (a, b) => { const data = [...t[n].values()].filter((r) => r.user_id === uid).sort((x, y) => (x.id < y.id ? -1 : 1)).slice(a, b + 1); await s.onRead?.(n); return { data }; } }) }) }),
   }) };
   return s;
 }
@@ -42,4 +42,15 @@ test('more than 1000 sets load', async () => {
   const s = server(); for (let i = 0; i < 2300; i++) s.t.workout_sets.set(`k${i}`, { ...set(`k${i}`), user_id: 'u' });
   const a = createStore({ client: s.client, userId: 'u' }); await a.pull();
   assert.equal(a.data.workout_sets.length, 2300);
+});
+test("another person's rows never mix in", async () => {
+  mem.clear();
+  const s = server(); s.t.workout_sets.set('a', { ...set('a'), user_id: 'u' }); s.t.workout_sets.set('b', { ...set('b'), user_id: 'v' });
+  const a = createStore({ client: s.client, userId: 'u' }); await a.pull();
+  assert.deepEqual(a.data.workout_sets.map((x) => x.id), ['a']);
+});
+test('a malformed session cannot break the app', () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  assert.deepEqual(cleanRoutine({ items: [null, { exercise_id: '"><b>' , reps: [1] }, { exercise_id: id, reps: ['<i>', 8], rest: '"><img>' }] }).items, [{ exercise_id: id, reps: [10, 8], rest: 90 }]);
+  assert.deepEqual(cleanRoutine({ items: 'x' }).items, []);
 });

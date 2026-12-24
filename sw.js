@@ -1,5 +1,5 @@
 // Keeps the app opening with no signal. Data is handled separately in store.js.
-const CACHE = 'gym-v4';
+const CACHE = 'gym-v5';
 const SHELL = ['./', 'style.css', 'app.js', 'charts.js', 'logic.js', 'plan.js', 'store.js', 'demo.js', 'config.js', 'machines.js', 'library.js', 'photos.js', 'vendor/supabase.js', 'manifest.webmanifest', 'icons/icon-192.png',
   'fonts/barlow-latin-400-normal.woff2', 'fonts/barlow-latin-500-normal.woff2', 'fonts/barlow-latin-600-normal.woff2', 'fonts/barlow-condensed-latin-600-normal.woff2', 'fonts/barlow-condensed-latin-700-normal.woff2'].concat(['art/bench-press.webp', 'art/incline-dumbbell-press.webp', 'art/cable-fly.webp', 'art/lateral-raise.webp', 'art/rope-pushdown.webp', 'art/overhead-extension.webp', 'art/squat.webp', 'art/romanian-deadlift.webp', 'art/leg-press.webp', 'art/leg-curl.webp', 'art/leg-extension.webp', 'art/calf-raise.webp', 'art/lat-pulldown.webp', 'art/seated-row.webp', 'art/pec-deck.webp', 'art/ez-curl.webp', 'art/hammer-curl.webp', 'art/preacher-curl.webp', 'art/dumbbell-bench.webp', 'art/chest-press.webp']);
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); });
