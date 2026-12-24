@@ -8,7 +8,7 @@ import { EXERCISES, MUSCLES } from '../plan.js';
 test('library entries are complete and unique', () => {
   const names = [...EXERCISES.map((e) => e[0]), ...LIBRARY.map((x) => x.name)].map((n) => n.toLowerCase());
   assert.equal(new Set(names).size, names.length);
-  for (const x of LIBRARY) { assert.ok(MUSCLES.includes(x.muscle), x.name); assert.ok(x.machine && x.cue && x.increment > 0 && x.reps.length, x.name); }
+  for (const x of LIBRARY) { assert.ok(MUSCLES.includes(x.muscle), x.name); assert.ok(x.machine && x.art && x.cue && x.increment > 0 && x.reps.length, x.name); }
 });
 test('every drawing exists and none are left over', () => {
   const used = new Set(Object.values(MACHINES).map((m) => m[1]).filter(Boolean));

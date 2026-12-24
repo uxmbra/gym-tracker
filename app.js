@@ -237,11 +237,12 @@ function saveMachineName(el) {
   const e = byId('exercises', el.dataset.id), v = el.value.trim();
   if (e && v !== machineName(e)) store.put('exercises', { ...e, machine: v });
 }
+const CAPTIONS = { Plank: 'Hold this position', 'Side plank': 'Hold this position', "Farmer's carry": 'Walk with a weight in each hand' };
 function machineSheet(id) {
   const e = ex(id), photo = photos.get(id), art = drawing(e), note = setupNote(e);
   openSheet(`<h2>${esc(e.name)}</h2>
     ${photo ? `<img class="big photo" src="${photo}" alt="Your photo of the machine">` : ''}
-    ${art ? `<figure><img class="big art" src="${art}" alt="Drawing of ${esc(e.name)}"><figcaption>The two ends of the movement</figcaption></figure>` : ''}
+    ${art ? `<figure><img class="big art" src="${art}" alt="Drawing of ${esc(e.name)}"><figcaption>${CAPTIONS[e.art || e.name] || 'The two ends of the movement'}</figcaption></figure>` : ''}
     ${note ? `<p class="muted">${note}</p>` : ''}
     <label class="field"><span>Machine name</span><input data-field="machine" data-id="${id}" maxlength="80" value="${esc(machineName(e))}" placeholder="Brand or number on the machine"></label>
     <label class="upload"><input type="file" accept="image/*" data-field="photo" data-id="${id}"><span>${photo ? 'Replace photo' : 'Take or choose a photo'}</span></label>
