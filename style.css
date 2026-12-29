@@ -182,3 +182,7 @@ h2:focus { outline: none; }
 .hero li small { font-size: 13px; }
 .hero li small { display: block; }
 .hero + .notice { margin-top: 16px; }
+
+.hero.rest { --c: var(--steel); }
+.week .rest b, .heat .rest { background: none; border: 2px solid var(--steel); }
+.hero .two { margin-top: 10px; }

@@ -209,34 +209,42 @@ function setBar(id, bar) {
 
 /* ---------- today ---------- */
 
+const restDays = () => new Set(prefs().rest || []);
+function setRest(d, on) {
+  const s = db().settings[0], days = restDays();
+  if (on) days.add(d); else days.delete(d);
+  store.put('settings', { id: s?.id || uid(), data: { ...prefs(), rest: [...days].sort().slice(-400) } });
+}
 function viewToday() {
   const live = active();
   const next = L.nextRoutine(routines().filter(rotates), db().workouts);
   const run = L.streak(db().workouts);
   const today = L.gymDay(Date.now());
   const trainedToday = db().workouts.some((w) => w.finished_at && L.gymDay(w.started_at) === today);
+  const rest = restDays(), tomorrow = L.addDays(today, 1), resting = rest.has(today) && !trainedToday;
   const strip = Array.from({ length: 7 }, (_, i) => {
     const d = L.addDays(today, i - 6);
     const w = db().workouts.find((x) => x.finished_at && L.gymDay(x.started_at) === d);
-    return `<li class="${w ? colorOf(w) : ''}" title="${w ? esc(w.title) : 'No session'}"><b></b><span>${day(`${d}T12:00`, { weekday: 'narrow' })}</span></li>`;
+    return `<li class="${w ? colorOf(w) : rest.has(d) ? 'rest' : ''}" title="${w ? esc(w.title) : rest.has(d) ? 'Rest day' : 'No session'}"><b></b><span>${day(`${d}T12:00`, { weekday: 'narrow' })}</span></li>`;
   }).join('');
   const last = L.lastTrainedByRoutine(db().workouts);
 
   let hero = '';
   if (live) hero = `<section class="hero ${colorOf(live)}"><p>In progress</p><h1>${esc(live.title)}</h1><button class="primary" data-act="resume" data-id="${live.id}">Carry on</button></section>`;
+  else if (resting) hero = `<section class="hero rest"><p>${day(`${today}T12:00`, { weekday: 'long' })}</p><h1>Rest day</h1><p>Nothing to do today. ${next ? `${esc(next.name)} will be waiting when you're back.` : ''}</p><button class="ghost wide" data-act="rest" data-d="${today}">Train after all</button></section>`;
   else if (next) hero = `<section class="hero ${safeColor(next.color)}"><p>${trainedToday ? 'Done for today. Up next' : 'Up next'}</p><h1>${esc(next.name)}</h1>
       <ol>${planOf(next).items.map((it) => { const s = tipFor(it); const top = Math.max(...s.weights.map((x) => x || 0)); return `<li><span>${esc(ex(it.exercise_id).name)}${planOf(next).missed.has(it.exercise_id) ? '<small> missed last time</small>' : ''}</span><span class="num">${top ? `${addedLabel(top, ex(it.exercise_id).bar_weight)}${s.move === 'up' ? ' ▲' : ''}` : it.reps.join('/')}</span></li>`; }).join('')}</ol>
       ${freshWarning(next)}
-      <button class="primary" data-act="start" data-id="${next.id}">Start session</button><button class="ghost wide" data-act="short" data-id="${next.id}">Short on time?</button></section>`;
+      <button class="primary" data-act="start" data-id="${next.id}">Start session</button><div class="two"><button class="ghost" data-act="short" data-id="${next.id}">Short on time?</button>${trainedToday ? `<button class="ghost" data-act="rest" data-d="${tomorrow}" ${rest.has(tomorrow) ? '' : 'data-on="1"'}>${rest.has(tomorrow) ? 'Resting tomorrow. Undo' : 'Rest tomorrow'}</button>` : `<button class="ghost" data-act="rest" data-d="${today}" data-on="1">Rest day</button>`}</div></section>`;
 
   const quiet = S.neglected(routines().filter(rotates), db().exercises, db().workouts, L.weeklySets(db().exercises, db().workout_sets));
 
   return `${hero}
-    ${quiet.length && !live ? `<p class="notice">Nothing logged for ${esc(listOf(quiet.map((q) => q.muscle.toLowerCase())))} in the last 7 days. ${quiet.length > 1 ? 'They are' : 'It is'} in ${esc(listOf([...new Set(quiet.map((q) => q.session))]))}.</p>` : ''}
-    ${run >= 6 && !trainedToday ? `<p class="notice">You've trained ${run} days in a row. Make today a rest or easy day: a walk, light cardio or stretching.</p>` : ''}
+    ${quiet.length && !live && !resting ? `<p class="notice">Nothing logged for ${esc(listOf(quiet.map((q) => q.muscle.toLowerCase())))} in the last 7 days. ${quiet.length > 1 ? 'They are' : 'It is'} in ${esc(listOf([...new Set(quiet.map((q) => q.session))]))}.</p>` : ''}
+    ${run >= 6 && !trainedToday && !resting ? `<p class="notice">You've trained ${run} days in a row. Make today a rest or easy day: a walk, light cardio or stretching.</p>` : ''}
     <section><h2>Last 7 days</h2><ul class="week">${strip}</ul>
-      <p class="muted">${run ? `${run} day${run > 1 ? 's' : ''} in a row.` : 'No current run of days.'} ${[...L.weeklySets(db().exercises, db().workout_sets).values()].reduce((a, b) => a + b, 0)} working sets this week.</p></section>
-    ${live ? '' : `<section><h2>Other sessions</h2><div class="list">${routines().filter((r) => r.id !== next?.id).map((r) => `<button data-act="start" data-id="${r.id}"><i class="chip ${safeColor(r.color)}"></i><span>${esc(r.name)}${r.made_by ? `<small>By ${esc(r.made_by)}</small>` : ''}</span><small>${ago(last.get(r.id))}</small></button>`).join('')}
+      <p class="muted">${resting ? 'Resting today.' : run ? `${run} day${run > 1 ? 's' : ''} in a row.` : 'No current run of days.'} ${[...L.weeklySets(db().exercises, db().workout_sets).values()].reduce((a, b) => a + b, 0)} working sets this week.</p></section>
+    ${live || resting ? '' : `<section><h2>Other sessions</h2><div class="list">${routines().filter((r) => r.id !== next?.id).map((r) => `<button data-act="start" data-id="${r.id}"><i class="chip ${safeColor(r.color)}"></i><span>${esc(r.name)}${r.made_by ? `<small>By ${esc(r.made_by)}</small>` : ''}</span><small>${ago(last.get(r.id))}</small></button>`).join('')}
       <button data-act="start" data-id=""><i class="chip white"></i><span>Empty session</span><small>Add as you go</small></button></div></section>`}`;
 }
 const listOf = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0]);
@@ -259,6 +267,8 @@ function startWorkout(routineId, when, minutes) {
   if (minutes) ({ items, cut } = S.shorten(items, db().exercises, minutes, S.minutesPerSet(db().workouts, db().workout_sets)));
   const w = { id: uid(), routine_id: r?.id || null, title: r?.name || 'Open session', started_at: started.toISOString(), finished_at: when ? new Date(+when + L.HOUR).toISOString() : null, notes: '', items, skipped: cut };
   store.put('workouts', w);
+  const now = L.gymDay(Date.now());
+  if (!when && restDays().has(now)) setRest(now, false);
   openWorkout(w.id);
 }
 function shortSheet(id, minutes = 30) {
@@ -501,7 +511,7 @@ function viewHistory() {
   const today = L.gymDay(Date.now());
   const start = L.addDays(today, -83);
   const map = new Map(done.map((w) => [L.gymDay(w.started_at), w]));
-  const cells = Array.from({ length: 84 }, (_, i) => { const d = L.addDays(start, i), w = map.get(d); return `<i class="${w ? colorOf(w) : ''}" title="${day(`${d}T12:00`)}${w ? `: ${esc(w.title)}` : ''}"></i>`; }).join('');
+  const cells = Array.from({ length: 84 }, (_, i) => { const d = L.addDays(start, i), w = map.get(d); const off = !w && restDays().has(d); return `<i class="${w ? colorOf(w) : off ? 'rest' : ''}" title="${day(`${d}T12:00`)}${w ? `: ${esc(w.title)}` : off ? ': Rest day' : ''}"></i>`; }).join('');
   return `<section><h2>Last 12 weeks</h2><div class="heat">${cells}</div><p class="legend">${routines().map((r) => `<span><i class="chip ${safeColor(r.color)}"></i>${esc(r.name)}</span>`).join('')}</p></section>
     <section><div class="row"><h2>Sessions</h2>${coach ? '' : '<button class="ghost" data-act="past">Add a past one</button>'}</div>
     ${done.length ? `<div class="list">${done.slice(0, ui.more || 20).map((w) => { const s = setsOf(w.id); return `<button data-act="resume" data-id="${w.id}"><i class="chip ${colorOf(w)}"></i><span>${esc(w.title)}<small>${day(w.started_at)}</small></span><small class="num">${L.workSets(s).length} sets<br>${kg(Math.round(lifted(s)))} kg</small></button>`; }).join('')}</div>${done.length > (ui.more || 20) ? '<button class="ghost wide" data-act="more">Show more</button>' : ''}` : `<p class="empty">No sessions yet.${coach ? '' : ' You can add recent ones from memory.'}</p>`}</section>`;
@@ -694,6 +704,7 @@ const actions = {
   tab: (el) => { hideToast(); ui.tab = el.dataset.tab; ui.routineId = null; render(); scrollTo(0, 0); },
   start: (el) => { if (active()) return toast('Finish the session in progress first.'); if (sheet.open) sheet.close(); startWorkout(el.dataset.id, null, +el.dataset.m || 0); },
   short: (el) => (active() ? toast('Finish the session in progress first.') : shortSheet(el.dataset.id, +el.dataset.m || 30)),
+  rest: (el) => { setRest(el.dataset.d, !!el.dataset.on); render(); scrollTo(0, 0); },
   'no-carry': (el) => { store.put('workouts', { ...byId('workouts', el.dataset.id), skipped: [] }); sheet.close(); render(); },
   'odd-fix': (el) => { sheet.close(); const i = $(`input[data-f=${el.dataset.f}]`, rowAt(el)); i.focus(); i.select(); },
   'odd-log': (el) => { sheet.close(); tick($('.tick', rowAt(el)), true); },
