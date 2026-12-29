@@ -1,4 +1,5 @@
 import * as L from './logic.js';
+import * as S from './session.js';
 import { lineChart, wireCharts, barRows, barbell } from './charts.js';
 import { METRICS, MUSCLES } from './plan.js';
 import { createStore, uid } from './store.js';
@@ -186,6 +187,13 @@ function loadView(e, plates, bar) {
   const what = e.equipment === 'barbell' ? 'bar' : 'machine';
   return `${e.equipment === 'barbell' ? barbell(plates + bar, bar) : ''}<p class="load-total"><b>${kg(plates + bar)} kg total</b> with the ${kg(bar)} kg ${what} <button data-act="bar" data-id="${e.id}">Change ${what}</button></p>`;
 }
+function stackSheet(id) {
+  const e = ex(id);
+  openSheet(`<form data-form="stack" data-id="${id}"><h2 tabindex="-1" autofocus>Machine weights</h2><p class="muted">Enter the weights printed on the ${esc(machineName(e).toLowerCase() || 'machine')}, and the app will only suggest ones that exist.</p>
+    <label class="field"><span>Weights, kg</span><input name="stack" autocomplete="off" value="${esc((e.stack || []).join(', '))}" placeholder="5-100 by 5"></label>
+    <p class="muted">Even steps: 5-100 by 5. Uneven steps: 11.3, 13.6, 15.9. Leave it blank to use weights you've logged.</p>
+    <button class="primary wide">Save</button><button type="button" class="ghost wide" data-act="close-sheet">Cancel</button></form>`);
+}
 function barSheet(id) {
   const e = ex(id);
   openSheet(`<form data-form="bar" data-id="${id}"><h2 tabindex="-1" autofocus>Bar weight</h2><p class="muted">Counted on top of whatever you enter for ${esc(e.name)}. Bars often have their weight printed on the end.</p>
@@ -217,30 +225,49 @@ function viewToday() {
   let hero = '';
   if (live) hero = `<section class="hero ${colorOf(live)}"><p>In progress</p><h1>${esc(live.title)}</h1><button class="primary" data-act="resume" data-id="${live.id}">Carry on</button></section>`;
   else if (next) hero = `<section class="hero ${safeColor(next.color)}"><p>${trainedToday ? 'Done for today. Up next' : 'Up next'}</p><h1>${esc(next.name)}</h1>
-      <ol>${next.items.map((it) => { const s = tipFor(it); const top = Math.max(...s.weights.map((x) => x || 0)); return `<li><span>${esc(ex(it.exercise_id).name)}</span><span class="num">${top ? `${addedLabel(top, ex(it.exercise_id).bar_weight)}${s.move === 'up' ? ' ▲' : ''}` : it.reps.join('/')}</span></li>`; }).join('')}</ol>
+      <ol>${planOf(next).items.map((it) => { const s = tipFor(it); const top = Math.max(...s.weights.map((x) => x || 0)); return `<li><span>${esc(ex(it.exercise_id).name)}${planOf(next).missed.has(it.exercise_id) ? '<small> missed last time</small>' : ''}</span><span class="num">${top ? `${addedLabel(top, ex(it.exercise_id).bar_weight)}${s.move === 'up' ? ' ▲' : ''}` : it.reps.join('/')}</span></li>`; }).join('')}</ol>
       ${freshWarning(next)}
-      <button class="primary" data-act="start" data-id="${next.id}">Start session</button></section>`;
+      <button class="primary" data-act="start" data-id="${next.id}">Start session</button><button class="ghost wide" data-act="short" data-id="${next.id}">Short on time?</button></section>`;
+
+  const quiet = S.neglected(routines().filter(rotates), db().exercises, db().workouts, L.weeklySets(db().exercises, db().workout_sets));
 
   return `${hero}
+    ${quiet.length && !live ? `<p class="notice">Nothing logged for ${esc(listOf(quiet.map((q) => q.muscle.toLowerCase())))} in the last 7 days. ${quiet.length > 1 ? 'They are' : 'It is'} in ${esc(listOf([...new Set(quiet.map((q) => q.session))]))}.</p>` : ''}
     ${run >= 6 && !trainedToday ? `<p class="notice">You've trained ${run} days in a row. Make today a rest or easy day: a walk, light cardio or stretching.</p>` : ''}
     <section><h2>Last 7 days</h2><ul class="week">${strip}</ul>
       <p class="muted">${run ? `${run} day${run > 1 ? 's' : ''} in a row.` : 'No current run of days.'} ${[...L.weeklySets(db().exercises, db().workout_sets).values()].reduce((a, b) => a + b, 0)} working sets this week.</p></section>
     ${live ? '' : `<section><h2>Other sessions</h2><div class="list">${routines().filter((r) => r.id !== next?.id).map((r) => `<button data-act="start" data-id="${r.id}"><i class="chip ${safeColor(r.color)}"></i><span>${esc(r.name)}${r.made_by ? `<small>By ${esc(r.made_by)}</small>` : ''}</span><small>${ago(last.get(r.id))}</small></button>`).join('')}
       <button data-act="start" data-id=""><i class="chip white"></i><span>Empty session</span><small>Add as you go</small></button></div></section>`}`;
 }
+const listOf = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0]);
 function freshWarning(r) {
   const fresh = L.muscleFreshness(db().exercises, db().workouts, db().workout_sets);
   const tired = [...new Set(r.items.map((i) => ex(i.exercise_id).muscle))].filter((m) => fresh.has(m) && fresh.get(m) < 40);
   return tired.length ? `<p class="hint">${esc(tired.join(', '))} worked in the last 40 hours. Go lighter there or pick another session.</p>` : '';
 }
-const tipFor = (item, excludeId) => L.suggest(ex(item.exercise_id), item.reps, L.exerciseSessions(item.exercise_id, db().workouts, db().workout_sets, excludeId));
+function tipFor(item, excludeId) {
+  const e = ex(item.exercise_id), { sessions, odd } = S.trusted(sessionsOf(e.id, excludeId), e);
+  return { ...S.fitToMachine(e, L.suggest(e, item.reps, sessions), sessions), odd };
+}
+const sessionsOf = (id, excludeId) => L.exerciseSessions(id, db().workouts, db().workout_sets, excludeId);
+const planOf = (r) => S.planFor(r, db().workouts, db().workout_sets);
 
-function startWorkout(routineId, when) {
+function startWorkout(routineId, when, minutes) {
   const r = byId('routines', routineId);
   const started = when || new Date();
-  const w = { id: uid(), routine_id: r?.id || null, title: r?.name || 'Open session', started_at: started.toISOString(), finished_at: when ? new Date(+when + L.HOUR).toISOString() : null, notes: '', items: r ? structuredClone(r.items) : [] };
+  let items = r ? structuredClone(when ? r.items : planOf(r).items) : [], cut = null;
+  if (minutes) ({ items, cut } = S.shorten(items, db().exercises, minutes, S.minutesPerSet(db().workouts, db().workout_sets)));
+  const w = { id: uid(), routine_id: r?.id || null, title: r?.name || 'Open session', started_at: started.toISOString(), finished_at: when ? new Date(+when + L.HOUR).toISOString() : null, notes: '', items, skipped: cut };
   store.put('workouts', w);
   openWorkout(w.id);
+}
+function shortSheet(id, minutes = 30) {
+  const r = byId('routines', id), pace = S.minutesPerSet(db().workouts, db().workout_sets);
+  const { items, cut } = S.shorten(planOf(r).items, db().exercises, minutes, pace);
+  openSheet(`<h2 tabindex="-1" autofocus>Short on time?</h2><div class="seg">${[20, 30, 45].map((m) => `<button data-act="short" data-id="${id}" data-m="${m}" aria-pressed="${m === minutes}">${m} min</button>`).join('')}</div>
+    <ul class="plain">${items.map((i) => `<li><b>${esc(ex(i.exercise_id).name)}</b> ${i.reps.length} set${i.reps.length > 1 ? 's' : ''}</li>`).join('')}</ul>
+    <p class="muted">Based on your usual ${pace.toFixed(1)} minutes a set.${cut.length ? ` ${cut.length} exercise${cut.length > 1 ? 's' : ''} left for next time.` : ''}</p>
+    <button class="primary wide" data-act="start" data-id="${id}" data-m="${minutes}">Start ${minutes} minute session</button><button class="ghost wide" data-act="close-sheet">Cancel</button>`);
 }
 function openWorkout(id) { ui.workoutId = id; ui.open = null; keepAwake(); render(); scrollTo(0, 0); }
 
@@ -290,10 +317,13 @@ function exerciseCard(w, item, idx, { rows, tip }, open) {
   const warm = !['bodyweight', 'assisted'].includes(e.equipment) && (idx === 0 || e.equipment === 'barbell') && !done ? L.warmups((parseNum(rows[0]?.weight) ?? NaN) + e.bar_weight, e.bar_weight, e.increment) : [];
   return `<article class="ex open">${head}
     ${machineRow(e)}
+    <label class="setup"><span>Setup</span><input data-field="setup" data-id="${e.id}" maxlength="300" autocomplete="off" placeholder="Seat height, pin, grip" value="${esc(e.setup)}"></label>
     ${e.cue ? `<p class="cue">${esc(e.cue)}</p>` : ''}
     <p class="tip-line"><b class="${tip.move}">${arrow}</b> ${esc(tip.why)}</p>
+    ${tip.odd ? `<p class="notice">Last time has a set at ${kg(tip.odd.set.weight)} kg that looks like a slip, so I used ${kg(tip.odd.used)} kg instead.<br><button class="link" data-act="fix-odd" data-id="${tip.odd.set.workout_id}">Fix it</button><button class="link" data-act="odd-ok" data-id="${tip.odd.set.id}">It was right</button></p>` : ''}
     ${last ? `<p class="muted">Last (${day(last.workout.started_at, { day: 'numeric', month: 'short' })})${e.bar_weight ? ', added to bar' : ''}: ${last.sets.map((s) => `${kg(added(s))} × ${s.reps}`).join(', ')}</p>` : e.known_best ? `<p class="muted">Your best before tracking: about ${kg(e.known_best)} kg</p>` : ''}
     ${warm.length ? `<p class="muted">Warm-up: ${warm.map((s) => `${e.bar_weight && s.weight <= e.bar_weight ? 'bar only' : kg(s.weight - e.bar_weight)} × ${s.reps}`).join(', ')}</p>` : ''}
+    ${!e.bar_weight && ['cable', 'machine', 'assisted'].includes(e.equipment) ? `<p class="load-total">${e.stack?.length ? `Steps: ${e.stack.length > 6 ? `${e.stack.slice(0, 3).map(Number).map(kg).join(', ')} … ${kg(Number(e.stack.at(-1)))}` : e.stack.map(Number).map(kg).join(', ')} kg` : ''} <button data-act="stack" data-id="${e.id}">${e.stack?.length ? 'Change' : 'Set machine weights'}</button></p>` : ''}
     <div class="load-slot">${loadView(e, parseNum(cur.weight) ?? 0, cur.done?.bar ?? e.bar_weight)}</div>
     <div class="sets">
       <div class="set-row labels"><span>Set</span><span>${{ assisted: 'Help, kg', bodyweight: 'Added, kg' }[e.equipment] || (e.bar_weight ? (e.equipment === 'barbell' ? 'Added to bar, kg' : 'Added, kg') : 'Weight, kg')}</span><span>Reps</span><span></span></div>
@@ -344,13 +374,20 @@ function rowChanged(c) {
 }
 const validSet = (weight, reps) => weight != null && weight >= 0 && weight <= 2000 && reps >= 1 && reps <= 200;
 
-function tick(el) {
+function askOdd(c, odd, total) {
+  openSheet(`<h2 tabindex="-1" autofocus>Does this look right?</h2><p><b>${esc(c.e.name)}: ${kg(total)} kg${c.e.bar_weight ? ' with the bar' : ''}, ${esc(c.rEl.value)} reps</b></p><p>${esc(odd.text)}</p>
+    <button class="primary wide" data-act="odd-fix" data-ex="${c.row.dataset.ex}" data-set="${c.i}" data-f="${odd.what === 'reps' ? 'r' : 'w'}">Let me fix it</button><button class="ghost wide" data-act="odd-log" data-ex="${c.row.dataset.ex}" data-set="${c.i}">It's right, log it</button>`);
+}
+const rowAt = (el) => $(`.set-row[data-ex="${el.dataset.ex}"][data-set="${el.dataset.set}"]`);
+function tick(el, sure = false) {
   const c = rowContext(el);
   if (c.done) { store.del('workout_sets', c.done.id); return render(); }
   const plates = parseNum(c.wEl.value), reps = Math.round(parseNum(c.rEl.value) || 0), bar = c.e.bar_weight;
   if (!validSet(plates, reps)) { (plates == null ? c.wEl : c.rEl).focus(); return toast(plates == null ? `Enter the weight first. Use 0 for ${bar ? 'the bar on its own' : 'bodyweight'}.` : 'Check the weight and reps.'); }
-  const past = !!c.w.finished_at;
-  const set = { id: uid(), workout_id: c.w.id, exercise_id: c.item.exercise_id, position: c.i, weight: round2(plates + bar), bar, reps, kind: 'work', done_at: past ? c.w.started_at : new Date().toISOString() };
+  const past = !!c.w.finished_at, total = round2(plates + bar);
+  const odd = !sure && S.oddSet({ weight: total, bar, reps, position: c.i, target: c.item.reps[c.i] ?? c.item.reps.at(-1) }, c.e, S.trusted(sessionsOf(c.e.id, c.w.id), c.e).sessions, setsOf(c.w.id).filter((s) => s.exercise_id === c.e.id).sort((a, b) => a.position - b.position));
+  if (odd) return askOdd(c, odd, total);
+  const set = { id: uid(), workout_id: c.w.id, exercise_id: c.item.exercise_id, position: c.i, weight: total, bar, reps, checked: sure, kind: 'work', done_at: past ? c.w.started_at : new Date().toISOString() };
   const records = past ? [] : L.findRecords(set, db().workout_sets, c.e);
   store.put('workout_sets', set);
   delete drafts[c.key];
@@ -375,7 +412,7 @@ function recordsIn(w) {
 function finish(w) {
   const sets = setsOf(w.id);
   if (!sets.length) return toast('Tick at least one set, or discard the session.');
-  const done = { ...w, finished_at: new Date().toISOString() };
+  const done = { ...w, skipped: S.missedIn(w, sets).filter((id) => byId('routines', w.routine_id)?.items.some((i) => i.exercise_id === id)), finished_at: new Date().toISOString() };
   store.put('workouts', done);
   clearDrafts(w.id);
   stopTimer();
@@ -383,6 +420,7 @@ function finish(w) {
   render();
   const prs = recordsIn(done), mins = Math.round((new Date(done.finished_at) - new Date(done.started_at)) / 60e3);
   openSheet(`<h2>Session done</h2><div class="tiles">${tile('Time', mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60}` : mins, 'min')}${tile('Sets', L.workSets(sets).length)}${tile('Volume', kg(Math.round(lifted(sets))), 'kg')}</div>
+    ${done.skipped.length ? `<p>You didn't get to ${esc(listOf(done.skipped.map((id) => ex(id).name.toLowerCase())))}. ${done.skipped.length > 1 ? 'They' : 'It'} will come up right after your first lift next time.</p><button class="ghost wide" data-act="no-carry" data-id="${done.id}">Don't carry over</button>` : ''}
     ${prs.length ? `<h3>Records</h3><ul class="plain">${prs.map((r) => `<li><b>${esc(r.exercise)}</b> ${esc(r.label[0].toLowerCase() + r.label.slice(1))}: ${esc(r.value)}</li>`).join('')}</ul>` : ''}
     <button class="primary wide" data-act="close-sheet">Close</button>`);
 }
@@ -593,7 +631,7 @@ function infoSheet(id) {
   const e = lookup(id), photo = photos.get(id), art = drawing(e), note = setupNote(e);
   openSheet(`<h2 tabindex="-1" autofocus>${esc(e.name)}</h2>
     ${photo ? `<img class="big photo" src="${photo}" alt="Your photo of the machine">` : art ? `<figure><img class="big art" src="${art}" alt="Drawing of ${esc(e.name)}"></figure>` : ''}
-    <p><b>${esc(machineName(e))}</b></p><p class="muted">Works your ${esc(e.muscle.toLowerCase())}.</p>${e.cue ? `<p>${esc(e.cue)}</p>` : ''}${note ? `<p class="muted">${note}</p>` : ''}
+    <p><b>${esc(machineName(e))}</b></p><p class="muted">Works your ${esc(e.muscle.toLowerCase())}.</p>${e.cue ? `<p>${esc(e.cue)}</p>` : ''}${note ? `<p class="muted">${note}</p>` : ''}${e.setup ? `<p><b>Setup:</b> ${esc(e.setup)}</p>` : ''}
     ${routines().some(canEdit) ? '<h3>Add to a session</h3>' : ''}<div class="list">${routines().filter(canEdit).map((r) => { const has = r.items.some((x) => x.exercise_id === id); return `<button data-act="add-to" data-id="${esc(id)}" data-r="${r.id}" ${has ? 'disabled' : ''}><i class="chip ${safeColor(r.color)}"></i><span>${esc(r.name)}</span><small>${has ? 'Already in' : 'Add'}</small></button>`; }).join('')}</div>
     <button class="ghost wide" data-act="library">Back to library</button><button class="ghost wide" data-act="close-sheet">Close</button>`);
 }
@@ -654,18 +692,26 @@ const actions = {
     location.replace(location.pathname);
   },
   tab: (el) => { hideToast(); ui.tab = el.dataset.tab; ui.routineId = null; render(); scrollTo(0, 0); },
-  start: (el) => { if (active()) return toast('Finish the session in progress first.'); startWorkout(el.dataset.id); },
+  start: (el) => { if (active()) return toast('Finish the session in progress first.'); if (sheet.open) sheet.close(); startWorkout(el.dataset.id, null, +el.dataset.m || 0); },
+  short: (el) => (active() ? toast('Finish the session in progress first.') : shortSheet(el.dataset.id, +el.dataset.m || 30)),
+  'no-carry': (el) => { store.put('workouts', { ...byId('workouts', el.dataset.id), skipped: [] }); sheet.close(); render(); },
+  'odd-fix': (el) => { sheet.close(); const i = $(`input[data-f=${el.dataset.f}]`, rowAt(el)); i.focus(); i.select(); },
+  'odd-log': (el) => { sheet.close(); tick($('.tick', rowAt(el)), true); },
+  'odd-ok': (el) => { store.put('workout_sets', { ...byId('workout_sets', el.dataset.id), checked: true }); render(); },
+  'fix-odd': (el) => { ui.returnTo = ui.workoutId; openWorkout(el.dataset.id); },
+  stack: (el) => stackSheet(el.dataset.id),
   resume: (el) => (coach ? (ui.workoutId = el.dataset.id, render(), scrollTo(0, 0)) : openWorkout(el.dataset.id)),
-  leave: () => { const w = byId('workouts', ui.workoutId); if (w.finished_at && !setsOf(w.id).length) store.del('workouts', w.id); ui.workoutId = null; wake?.release?.(); render(); },
+  leave: () => { const w = byId('workouts', ui.workoutId); if (w.finished_at && !setsOf(w.id).length) store.del('workouts', w.id); const back = ui.returnTo; ui.returnTo = null; if (back && back !== ui.workoutId && byId('workouts', back)) return openWorkout(back); ui.workoutId = null; wake?.release?.(); render(); },
   'close-past': () => { clearDrafts(ui.workoutId); actions.leave(); },
   'open-ex': (el) => { ui.open = el.getAttribute('aria-expanded') === 'true' ? -1 : +el.dataset.i; render(); },
   step: (el) => {
     const c = rowContext(el), f = el.dataset.f, input = f === 'w' ? c.wEl : c.rEl;
-    const v = (parseNum(input.value) ?? 0) + el.dataset.d * (f === 'w' ? c.e.increment : 1);
+    const now = parseNum(input.value) ?? 0;
+    const v = f === 'w' && c.e.stack?.length && !c.e.bar_weight ? (el.dataset.d > 0 ? S.weightUp(c.e, now) : S.weightDown(c.e, now)) : now + el.dataset.d * (f === 'w' ? c.e.increment : 1);
     input.value = Math.max(f === 'w' ? 0 : 1, Math.round(v * 100) / 100);
     rowChanged(c);
   },
-  tick,
+  tick: (el) => tick(el),
   'add-set': (el) => { ui.open = +el.dataset.i; patchWorkout((w) => { const it = w.items[ui.open]; it.reps.push(it.reps.at(-1) ?? 10); }); },
   'drop-set': (el) => {
     const w = byId('workouts', ui.workoutId), i = +el.dataset.i, { rows } = rowsFor(w, i), last = rows.at(-1);
@@ -744,6 +790,7 @@ document.addEventListener('change', (e) => {
   if (!f) return;
   if (f === 'lift') { ui.liftId = el.value; render(); }
   else if (f === 'machine') saveMachineName(el);
+  else if (f === 'setup') { const e = byId('exercises', el.dataset.id); if (e) store.put('exercises', { ...e, setup: el.value.trim() }); }
   else if (f === 'photo') {
     const file = el.files[0], id = el.dataset.id;
     if (file) shrink(file).then((d) => { const name = $('[data-field=machine]', sheet); if (name) saveMachineName(name); photos.set(id, d); machineSheet(id); render(); }).catch(() => toast("That picture couldn't be opened. Try a JPG or take a new one."));
@@ -764,6 +811,7 @@ document.addEventListener('change', (e) => {
 document.addEventListener('submit', (e) => {
   e.preventDefault();
   const form = e.target, fd = new FormData(form), kind = form.dataset.form;
+  if (kind === 'stack') { const v = S.parseStack(fd.get('stack')); if (!v.length && fd.get('stack').trim()) return toast('Type the weights as numbers, like 5-100 by 5.'); store.put('exercises', { ...byId('exercises', form.dataset.id), stack: v.length ? v : null }); sheet.close(); return render(); }
   if (kind === 'bar') { const v = parseNum(fd.get('bar')); if (v == null || v < 0 || v > 200) return toast('Enter a bar weight between 0 and 200 kg.'); setBar(form.dataset.id, v); sheet.close(); return render(); }
   if (kind === 'routine') { const name = fd.get('name').trim(); if (!name) return; sheet.close(); addRoutine(name); actions['plan-add'](); }
   if (kind === 'past') { sheet.close(); startWorkout(fd.get('routine'), new Date(`${fd.get('date')}T20:00`)); }

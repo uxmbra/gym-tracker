@@ -175,3 +175,10 @@ h2:focus { outline: none; }
 .load-total { font-size: 15px; color: var(--steel); margin: 0 0 8px; } .load-total b { color: var(--chalk); font-weight: 600; }
 .load-total button { color: var(--steel); text-decoration: underline; padding: 8px 4px; }
 .load { margin-bottom: 4px; }
+
+.setup { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.setup span { color: var(--steel); font-size: 14px; } .setup input { flex: 1; min-width: 0; min-height: 44px; background: var(--floor); border: 1px solid var(--edge); border-radius: 6px; padding: 8px 12px; }
+.link { text-decoration: underline; padding: 8px 14px 4px 0; }
+.hero li small { font-size: 13px; }
+.hero li small { display: block; }
+.hero + .notice { margin-top: 16px; }
