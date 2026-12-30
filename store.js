@@ -66,6 +66,21 @@ export function createStore({ client = null, userId, onStatus = () => {} }) {
     }
   }
 
+  // The same exercise was added on another device under a different id. Use that one everywhere here.
+  async function mergeExercise(op) {
+    const { data: rows } = await client.from('exercises').select('id').eq('user_id', userId).eq('name', op.row.name);
+    const id = rows?.[0]?.id;
+    if (!id || id === op.id) return false;
+    queue.shift();
+    const swap = (v) => JSON.parse(JSON.stringify(v).replaceAll(op.id, id));
+    data.exercises = data.exercises.filter((e) => e.id !== op.id || !data.exercises.some((x) => x.id === id));
+    data = swap(data);
+    queue = swap(queue);
+    if (journal) journal = swap(journal);
+    save();
+    return true;
+  }
+
   function flush() {
     if (!client || flushing) return flushing || Promise.resolve();
     flushing = (async () => {
@@ -77,6 +92,7 @@ export function createStore({ client = null, userId, onStatus = () => {} }) {
           const q = client.from(op.table);
           ({ error } = op.type === 'put' ? await q.upsert({ ...op.row, user_id: userId }) : await q.delete().eq('id', op.id));
         } catch (e) { error = e; }
+        if (error?.code === '23505' && op.table === 'exercises' && await mergeExercise(op)) continue;
         if (error) { failed = navigator.onLine ? (error.message || 'Could not reach the server') : 'Offline'; break; }
         queue.shift();
         save();

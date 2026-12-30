@@ -54,3 +54,19 @@ test('a malformed session cannot break the app', () => {
   assert.deepEqual(cleanRoutine({ items: [null, { exercise_id: '"><b>' , reps: [1] }, { exercise_id: id, reps: ['<i>', 8], rest: '"><img>' }] }).items, [{ exercise_id: id, reps: [10, 8], rest: 90 }]);
   assert.deepEqual(cleanRoutine({ items: 'x' }).items, []);
 });
+test('an exercise added on two devices merges instead of blocking sync', async () => {
+  mem.clear();
+  const s = server(), base = s.client.from;
+  s.t.exercises.set('there', { id: 'there', user_id: 'u', name: 'Machine row' });
+  s.client.from = (n) => {
+    const q = base(n);
+    if (n !== 'exercises') return q;
+    return { ...q,
+      upsert: async (r) => ([...s.t.exercises.values()].some((x) => x.name === r.name && x.id !== r.id) ? { error: { code: '23505', message: 'duplicate' } } : q.upsert(r)),
+      select: (c) => (c === 'id' ? { eq: () => ({ eq: async (_, name) => ({ data: [...s.t.exercises.values()].filter((x) => x.name === name) }) }) } : q.select()) };
+  };
+  const a = createStore({ client: s.client, userId: 'u' });
+  a.put('exercises', { id: 'here-id', name: 'Machine row' }); a.put('workout_sets', { id: '1', workout_id: 'w', exercise_id: 'here-id', reps: 1 });
+  await a.pull();
+  assert.equal(a.pending, 0); assert.equal(s.t.workout_sets.get('1').exercise_id, 'there'); assert.deepEqual(a.data.exercises.map((e) => e.id), ['there']);
+});
