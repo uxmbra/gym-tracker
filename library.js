@@ -24,6 +24,7 @@ export const LIBRARY = [
   ['Barbell row', 'Back', B, 2.5, 20, 1, 'Barbell', 'rear-deltoid-row-barbell', 'Flat back, pull to the lower ribs.'],
   ['One-arm dumbbell row', 'Back', D, 2, 0, 1, 'Flat bench and one dumbbell', 'rear-deltoid-row-dumbbell', 'Pull to the hip. Same reps each side.'],
   ['T-bar row', 'Back', M, 2.5, 0, 1, 'T-bar row machine', 't-bar-row', `Chest up, no jerking. ${PLATES_ONLY}`],
+  ['Machine row', 'Back', M, 2.5, 0, 1, 'Seated row machine, often just labelled Row', 'machine-row', 'Chest on the pad, elbows back, squeeze the shoulder blades. Set the seat so the handles meet your lower chest.'],
   ['Chest-supported row', 'Back', M, 2.5, 0, 1, 'Chest-supported row machine', 'chest-supported-row', 'Easy on the lower back. Keep your chest on the pad.'],
   ['Close-grip pulldown', 'Back', C, 2.5, 0, 1, 'Lat pulldown machine, V handle', 'v-bar-pull-down', 'Pull to the upper chest.'],
   ['Underhand pulldown', 'Back', C, 2.5, 0, 1, 'Lat pulldown machine, straight bar', 'underhand-pull-down', 'Palms facing you, elbows down.'],
