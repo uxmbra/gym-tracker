@@ -41,3 +41,9 @@ test('machine weights', () => {
   const full = S.fitToMachine({ ...cable, stack: [40, 50] }, { move: 'up', weights: [52.5] }, [ses(50)]); assert.equal(full.move, 'hold'); assert.deepEqual(full.weights, [50]);
   assert.deepEqual(S.fitToMachine({ equipment: 'assisted', increment: 5, bar_weight: 0, stack: [20, 27, 34] }, { move: 'up', weights: [29] }, [ses(34)]).weights, [27]);
 });
+test('missed work never jumps ahead of the barbell lifts', () => {
+  const r = { id: 'r', items: ['bench', 'incline', 'fly', 'push'].map((exercise_id) => ({ exercise_id, reps: [10], rest: 90 })) };
+  const p = S.planFor(r, [W({ items: r.items })], [set('w', 'bench'), set('w', 'incline'), set('w', 'fly')], [{ id: 'bench', equipment: 'barbell' }, { id: 'incline', equipment: 'barbell' }]);
+  assert.deepEqual(names(p.items), ['bench', 'incline', 'push', 'fly']);
+  assert.deepEqual(names(S.planFor({ id: 'r', items: [] }, [], []).items), []);
+});

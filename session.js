@@ -11,13 +11,16 @@ export function missedIn(workout, sets) {
   return [...new Set(planned)].filter((id) => !done.has(id));
 }
 
-// What to do this time. The first lift stays first, because it is the heavy one that needs fresh
-// legs or shoulders. Whatever was missed last time comes straight after it.
-export function planFor(routine, workouts, sets) {
+// What to do this time. The first lift and any barbell lifts right behind it stay first, because they
+// need fresh muscles, above all without a spotter. Whatever was missed last time comes straight after.
+export function planFor(routine, workouts, sets, exercises = []) {
   const last = workouts.filter((w) => w.finished_at && w.routine_id === routine.id).sort((a, b) => new Date(b.started_at) - new Date(a.started_at))[0];
   const ids = new Set(last ? missedIn(last, sets) : []);
-  const [first, ...rest] = routine.items;
-  const items = first ? [first, ...rest.filter((i) => ids.has(i.exercise_id)), ...rest.filter((i) => !ids.has(i.exercise_id))] : [];
+  const barbell = new Set(exercises.filter((e) => e.equipment === 'barbell').map((e) => e.id));
+  let n = 1;
+  while (n < routine.items.length && barbell.has(routine.items[n].exercise_id)) n++;
+  const lead = routine.items.slice(0, n), rest = routine.items.slice(n);
+  const items = [...lead, ...rest.filter((i) => ids.has(i.exercise_id)), ...rest.filter((i) => !ids.has(i.exercise_id))];
   return { items, missed: new Set(items.map((i) => i.exercise_id).filter((id) => ids.has(id))) };
 }
 

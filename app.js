@@ -258,7 +258,7 @@ function tipFor(item, excludeId) {
   return { ...S.fitToMachine(e, L.suggest(e, item.reps, sessions), sessions), odd };
 }
 const sessionsOf = (id, excludeId) => L.exerciseSessions(id, db().workouts, db().workout_sets, excludeId);
-const planOf = (r) => S.planFor(r, db().workouts, db().workout_sets);
+const planOf = (r) => S.planFor(r, db().workouts, db().workout_sets, db().exercises);
 
 function startWorkout(routineId, when, minutes) {
   const r = byId('routines', routineId);
@@ -430,7 +430,7 @@ function finish(w) {
   render();
   const prs = recordsIn(done), mins = Math.round((new Date(done.finished_at) - new Date(done.started_at)) / 60e3);
   openSheet(`<h2>Session done</h2><div class="tiles">${tile('Time', mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60}` : mins, 'min')}${tile('Sets', L.workSets(sets).length)}${tile('Volume', kg(Math.round(lifted(sets))), 'kg')}</div>
-    ${done.skipped.length ? `<p>You didn't get to ${esc(listOf(done.skipped.map((id) => ex(id).name.toLowerCase())))}. ${done.skipped.length > 1 ? 'They' : 'It'} will come up right after your first lift next time.</p><button class="ghost wide" data-act="no-carry" data-id="${done.id}">Don't carry over</button>` : ''}
+    ${done.skipped.length ? `<p>You didn't get to ${esc(listOf(done.skipped.map((id) => ex(id).name.toLowerCase())))}. ${done.skipped.length > 1 ? 'They' : 'It'} will come up right after your heavy lifts next time.</p><button class="ghost wide" data-act="no-carry" data-id="${done.id}">Don't carry over</button>` : ''}
     ${prs.length ? `<h3>Records</h3><ul class="plain">${prs.map((r) => `<li><b>${esc(r.exercise)}</b> ${esc(r.label[0].toLowerCase() + r.label.slice(1))}: ${esc(r.value)}</li>`).join('')}</ul>` : ''}
     <button class="primary wide" data-act="close-sheet">Close</button>`);
 }
